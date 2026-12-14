@@ -8,7 +8,7 @@ An animated robot face for RGB565 screens: two eyes with lids, an optional mouth
 The face depends on no graphics library. It draws through a small `FaceCanvas` interface,
 and adapters connect that to TFT_eSPI, Adafruit_GFX, Arduino_GFX, LovyanGFX or
 [ZGFX](https://github.com/ZSP-Electronics/ZGFX). It reports which parts moved, so only those
-need repainting. Version 2 required ZGFX and is kept at the `v2.0.0` tag; version 0.1 drew
+need repainting. Version 2.0 required ZGFX and is kept at the `v2.0.0` tag; version 0.1 drew
 through Arduino_GFX and is kept at the `v0.1` tag.
 
 ## Expressions
@@ -29,7 +29,7 @@ level while speaking), shown in the last four panels.
 
 ```ini
 lib_deps =
-    https://github.com/ZSP-Electronics/RGB-Animated-Face.git#v2.0.0
+    https://github.com/ZSP-Electronics/RGB-Animated-Face.git#v2.1.0
 ```
 
 Add the graphics library your display uses next to it; the face needs nothing else. Pin a

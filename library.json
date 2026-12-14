@@ -1,6 +1,6 @@
 {
   "name": "RGB-Animated-Face",
-  "version": "3.0.0",
+  "version": "2.1.0",
   "description": "Animated robot face (eyes, lids, mouth, 13 expressions) for RGB565 screens. No graphics library required: draws through a small canvas interface with adapters for TFT_eSPI, Adafruit_GFX, Arduino_GFX, LovyanGFX and ZGFX; reports dirty rectangles. Pluggable interactions (touch an eye to blink).",
   "keywords": [
     "face",
