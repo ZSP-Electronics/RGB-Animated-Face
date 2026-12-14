@@ -1,0 +1,5 @@
+# Application-specific code kept locally, out of the library (see archive/README.md)
+archive/
+
+# PlatformIO build output
+.pio/

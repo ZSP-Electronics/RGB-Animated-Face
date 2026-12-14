@@ -12,7 +12,6 @@ Animated_Face::Animated_Face() {}
 //  GENERAL METHODS
 //*********************************************************************************************
 
-#if ZGFX_AVAILABLE
 void Animated_Face::begin(int width, int height, bool dbug) {
   _debug = dbug;
   _screenWidth = _prevScreenWidth = width;
@@ -29,7 +28,6 @@ bool Animated_Face::tick() {
   setup_complete = true;
   return true;
 }
-#endif
 
 void Animated_Face::init() {
 
@@ -638,9 +636,17 @@ void Animated_Face::stepMouth() {
   }
 
 
-  surprisedPadding += (surprisedPaddingNext - surprisedPadding) * _stepAlpha;
-  topMouthLip += (topMouthLipNext - topMouthLip) * _stepAlpha;
-  bottomMouthLip += (bottomMouthLipNext - bottomMouthLip) * _stepAlpha;
+  // Ease toward the target, at least a pixel per step: a plain int += diff * alpha stops
+  // short (at a gap of 3 px with alpha 0.25), which left a strip of a frown's mouth showing.
+  auto approach = [this](int &v, int target) {
+    const int d = target - v;
+    int step = (int)(d * _stepAlpha);
+    if (step == 0 && d != 0) step = d > 0 ? 1 : -1;
+    v += step;
+  };
+  approach(surprisedPadding, surprisedPaddingNext);
+  approach(topMouthLip, topMouthLipNext);
+  approach(bottomMouthLip, bottomMouthLipNext);
 }
 
 //*********************************************************************************************
@@ -669,88 +675,197 @@ void Animated_Face::setCrosshair(bool active) {
   cross_hair = active;
 }
 
-int Animated_Face::eyeAt(int x, int y, int margin) const {
-  int best = -1;
-  int bestDist = 0x7fffffff;
-  for (int side = 0; side < 2; side++) {
-    if (side == RIGHT && cyclops) continue;
-    const eyes &e = _eyes[side];
-    const int defH = _eyes[side == LEFT ? LEFT_DEFAULT : RIGHT_DEFAULT].height;
-    const int top = e.cY + e.height / 2 - defH / 2 - margin;
-    if (x < e.cX - margin || x >= e.cX + e.width + margin || y < top || y >= top + defH + 2 * margin) continue;
-    const int d = abs(x - (e.cX + e.width / 2));
-    if (d < bestDist) {
-      bestDist = d;
-      best = side;
-    }
-  }
-  return best;
-}
-
 //*********************************************************************************************
-//  zGFX BACKEND
+//  RENDERING
 //
-//  Same shapes as the TFT_eSPI path (eyes first, then the lids and mouth lips painted in the
-//  background colour on top), drawn into whatever canvas and clip the zgfx::Screen hands over.
-//  takeDirty() reports what moved so only those rects are repainted, not the whole panel.
+//  Eyes first, then the lids and mouth lips painted in the background colour on top, all
+//  through a FaceCanvas (src/canvas/), so no graphics library is tied in here.
+//  takeDirty() reports what moved so only those rects need repainting, not the whole panel.
 //*********************************************************************************************
-#if ZGFX_AVAILABLE
+#include <math.h>
 #include <string.h>
 
-static inline zgfx::Rect zr(int x, int y, int w, int h) {
-  return zgfx::Rect{(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
+static inline FaceRect zr(int x, int y, int w, int h) {
+  return FaceRect{(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
 }
 
-void Animated_Face::render(zgfx::Canvas &c, int ox, int oy) {
-  c.clear(backgroundColor());  // the clip rect: the whole canvas, or just the dirty area
+void Animated_Face::roundRect(FaceCanvas &c, int x, int y, int w, int h, int radius, uint16_t color) {
+  if (w <= 0 || h <= 0)
+    return;
+  const int limit = (w < h ? w : h) / 2;
+  c.fillRoundRect(x, y, w, h, radius < 0 ? 0 : radius > limit ? limit : radius, color);
+}
+
+void Animated_Face::render(FaceCanvas &c, int ox, int oy) {
+  c.clear(backgroundColor());  // the whole target, or just the area being repainted
   if (mouthActive)
     renderMouth(c, ox, oy);
   renderEyes(c, ox, oy);
   renderCrosshairs(c, ox, oy);
 }
 
-void Animated_Face::renderEyes(zgfx::Canvas &c, int ox, int oy) {
+void Animated_Face::renderEyes(FaceCanvas &c, int ox, int oy) {
   const int sides = cyclops ? 1 : 2;
   const uint16_t bg = backgroundColor();
 
   // Basic eye shapes
   for (int s = 0; s < sides; s++) {
     const eyes &e = _eyes[s];
-    c.fillRoundRect(zr(ox + e.cX, oy + e.cY - surprisedEyePadding, e.width, e.height + (2 * surprisedEyePadding)), e.radius, e.color);
+    roundRect(c, ox + e.cX, oy + e.cY - surprisedEyePadding, e.width, e.height + (2 * surprisedEyePadding), e.radius, e.color);
   }
 
-  // Lids: a rounded rect cut from the top/bottom plus a triangle for the slanted lids
+  // Lids: one background-coloured polygon each, painted over the eye
   if (surprise || cyclops)
     return;
   for (int s = 0; s < 2; s++) {
     const eyes &e = _eyes[s];
-    const int x = ox + e.cX;
-    const int y = oy + e.cY;
-
-    // TOP
-    c.fillRoundRect(zr(x - 1, y - 1, e.width + 2, e.lids[TOP].height), e.lids[TOP].radius, bg);
-    c.fillTriangle(x, y + e.lids[TOP].y1 - 1, x + e.width, y + e.lids[TOP].y2 - 1, x + e.lids[TOP].x3, y + e.lids[TOP].y3 - 1, bg);
-
-    // BOTTOM
-    c.fillRoundRect(zr(x - 1, y + e.height - e.lids[BOTTOM].height, e.width + 2, e.lids[BOTTOM].height + 2), e.lids[BOTTOM].radius, bg);
-    c.fillTriangle(x, y + e.lids[BOTTOM].y1 - 1, x + e.width, y + e.lids[BOTTOM].y2 - 1, x + e.lids[BOTTOM].x3, y + e.lids[BOTTOM].y3 - 1, bg);
+    renderLid(c, e, TOP, ox + e.cX, oy + e.cY, bg);
+    renderLid(c, e, BOTTOM, ox + e.cX, oy + e.cY, bg);
   }
 }
 
-void Animated_Face::renderMouth(zgfx::Canvas &c, int ox, int oy) {
+// The lid is described as a depth profile across the eye: for each column u (0 = the eye's
+// left side), how far in from the lid's edge it reaches. The polygon runs along the lid's
+// edge (just outside the eye) left to right and back along that profile. The profile is
+// sampled where its shape changes: the band's inner corner arcs, the slant's apex, and where
+// the slant crosses the band; in between it is straight, so the polygon is exact there.
+void Animated_Face::renderLid(FaceCanvas &c, const eyes &e, int side, int x, int y, uint16_t bg) {
+  const eyelid &l = e.lids[side];
+  const int w = e.width;
+  if (w <= 0)
+    return;
+
+  // Band, spanning columns -1 .. w + 1 (one pixel past each side of the eye).
+  const int H = l.height > 0 ? l.height : 0;
+  int r = l.radius < 0 ? 0 : l.radius;
+  const int rMax = ((w + 2) < H ? (w + 2) : H) / 2;
+  if (r > rMax) r = rMax;
+  // Slant: only a triangle with area counts (all zero = no slant).
+  const bool slant = (long)w * (l.y3 - l.y1) - (long)l.x3 * (l.y2 - l.y1) != 0;
+  const int x3 = l.x3 < 0 ? 0 : l.x3 > w ? w : l.x3;
+
+  // How far a corner arc of radius r is from the band's straight edge, uu px in from its end.
+  auto arc = [r](int uu) -> float {
+    if (uu >= r) return 0.0f;
+    const float d = (float)(r - uu);
+    return (float)r - sqrtf((float)(r * r) - d * d);
+  };
+  auto bandUU = [w](int u) { return (u + 1) < (w + 1 - u) ? (u + 1) : (w + 1 - u); };
+  // A top band covers H rows starting at the edge row, so it reaches depth H - 1.
+  const int bandDepth = side == TOP ? H - 1 : H;
+  auto bandFar = [&](int u) -> float { return H > 0 ? (float)bandDepth - arc(bandUU(u)) : 0.0f; };
+  auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
+  auto slantAt = [&](int u) -> float {
+    if (!slant) return 0.0f;
+    const int uc = u < 0 ? 0 : u > w ? w : u;
+    const float base = lerp((float)l.y1, (float)l.y2, (float)uc / w);
+    float apex;
+    if (uc <= x3) apex = x3 == 0 ? (float)l.y3 : lerp((float)l.y1, (float)l.y3, (float)uc / x3);
+    else apex = x3 == w ? (float)l.y3 : lerp((float)l.y3, (float)l.y2, (float)(uc - x3) / (w - x3));
+    const float d = base > apex ? base : apex;
+    return d > 0 ? d : 0.0f;
+  };
+
+  // Columns to sample.
+  int us[24];
+  int nu = 0;
+  auto addU = [&](float u) {
+    const int ui = (int)lroundf(u);
+    if (ui >= -1 && ui <= w + 1 && nu < 24) us[nu++] = ui;
+  };
+  addU(-1);
+  addU(0);
+  addU(x3);
+  addU(w);
+  addU(w + 1);
+  if (r > 0) {
+    const float steps[] = {0.134f, 0.5f, 1.0f};  // 1 - cos(30, 60, 90 degrees)
+    for (float f : steps) {
+      addU(-1 + r * f);
+      addU(w + 1 - r * f);
+    }
+  }
+  if (slant && H > 0) {  // where each straight piece of the slant crosses the band
+    const float ps[3][4] = {{0, (float)l.y1, (float)x3, (float)l.y3},
+                            {(float)x3, (float)l.y3, (float)w, (float)l.y2},
+                            {0, (float)l.y1, (float)w, (float)l.y2}};
+    for (const auto &p : ps)
+      if (p[3] != p[1] && p[2] != p[0]) {
+        const float t = ((float)H - p[1]) / (p[3] - p[1]);
+        if (t > 0 && t < 1) addU(lerp(p[0], p[2], t));
+      }
+  }
+  for (int i = 1; i < nu; i++)  // sort, then drop repeats
+    for (int j = i; j > 0 && us[j - 1] > us[j]; j--) {
+      const int t = us[j];
+      us[j] = us[j - 1];
+      us[j - 1] = t;
+    }
+  int k = 0;
+  for (int i = 0; i < nu; i++)
+    if (k == 0 || us[i] != us[k - 1]) us[k++] = us[i];
+  nu = k;
+
+  // Depth -> screen row. The lid's edge sits one pixel outside the eye, as before.
+  const int maxDepth = e.height + 1;  // stay inside eyeRect(), even while the eye blinks
+  auto row = [&](float d) {
+    const int di = d <= 0 ? 0 : d >= maxDepth ? maxDepth : (int)lroundf(d);
+    return side == TOP ? y - 1 + di : y + e.height - di;
+  };
+
+  float far[24];
+  bool any = false;
+  for (int i = 0; i < nu; i++) {
+    const float s = slantAt(us[i]);
+    const float bf = bandFar(us[i]);
+    far[i] = s > bf ? s : bf;
+    if (far[i] >= 1.0f) any = true;
+  }
+  if (!any)
+    return;
+
+  FacePoint pts[FaceCanvas::MAX_POLY];
+  int n = 0;
+  auto add = [&](int px, int py) {
+    const FacePoint p{(int16_t)px, (int16_t)py};
+    if (n > 0 && pts[n - 1].x == p.x && pts[n - 1].y == p.y) return;
+    if (n > 1) {  // drop the middle point of three in a straight line
+      const FacePoint &a = pts[n - 2], &b = pts[n - 1];
+      if ((long)(b.x - a.x) * (p.y - b.y) == (long)(b.y - a.y) * (p.x - b.x)) {
+        pts[n - 1] = p;
+        return;
+      }
+    }
+    if (n < FaceCanvas::MAX_POLY) pts[n++] = p;
+  };
+  add(x - 1, row(0));  // along the edge...
+  add(x + w + 1, row(0));
+  for (int i = nu - 1; i >= 0; i--) add(x + us[i], row(far[i]));  // ...and back along the profile
+  if (n >= 3)
+    c.fillPolygon(pts, n, bg);
+}
+
+void Animated_Face::renderMouth(FaceCanvas &c, int ox, int oy) {
   const uint16_t bg = backgroundColor();
   const int x = ox + mouthLx - (mouthWidth / 2);
   const int y = oy + mouthLy;
 
   // Default mouth
-  c.fillRoundRect(zr(x, y - surprisedPaddingNext, mouthWidth, mouthHeight + (2 * surprisedPaddingNext)), mouthRadius, _mouthColor);
+  roundRect(c, x, y - surprisedPaddingNext, mouthWidth, mouthHeight + (2 * surprisedPaddingNext), mouthRadius, _mouthColor);
   // Top expression
-  c.fillRoundRect(zr(x - 1, y, mouthWidth + 2, topMouthLip), topMouthRadius, bg);
-  // Bottom expression
-  c.fillRoundRect(zr(x - 1, y + (mouthHeight / 5), mouthWidth + 2, bottomMouthLip), topMouthRadius, bg);
+  roundRect(c, x - 1, y, mouthWidth + 2, topMouthLip, topMouthRadius, bg);
+  // Bottom expression (frown): the mirror of the neutral mouth. A cover from below whose
+  // rounded top corners let the mouth's ends curve down, leaving a downturned line. Its lower
+  // part is square, so the mouth's own rounded bottom corners are covered completely.
+  if (bottomMouthLip > 0) {
+    const int top = y + (mouthHeight / 5);
+    roundRect(c, x - 1, top, mouthWidth + 2, bottomMouthLip, topMouthRadius, bg);
+    const int r = topMouthRadius < bottomMouthLip ? topMouthRadius : bottomMouthLip;
+    roundRect(c, x - 1, top + r, mouthWidth + 2, bottomMouthLip - r, 0, bg);
+  }
 }
 
-void Animated_Face::renderCrosshairs(zgfx::Canvas &c, int ox, int oy) {
+void Animated_Face::renderCrosshairs(FaceCanvas &c, int ox, int oy) {
   if (cross_hair) {
     const int x = ox + (int)_faceCenter_x, y = oy + (int)_faceCenter_y;
     c.drawLine(x - 5, y, x + 5, y, RGB565(242, 242, 33));
@@ -765,14 +880,14 @@ void Animated_Face::renderCrosshairs(zgfx::Canvas &c, int ox, int oy) {
 
 // Bounding boxes of what render() paints for each part, with a margin for the 1-2 px the
 // lids overshoot by.
-zgfx::Rect Animated_Face::eyeRect(int side) const {
+FaceRect Animated_Face::eyeRect(int side) const {
   if (side == RIGHT && cyclops)
     return zr(0, 0, 0, 0);
   const eyes &e = _eyes[side];
   return zr(e.cX - 2, e.cY - surprisedEyePadding - 2, e.width + 4, e.height + (2 * surprisedEyePadding) + 4);
 }
 
-zgfx::Rect Animated_Face::mouthRect() const {
+FaceRect Animated_Face::mouthRect() const {
   if (!mouthActive)
     return zr(0, 0, 0, 0);
   return zr(mouthLx - (mouthWidth / 2) - 2, mouthLy - surprisedPaddingNext - 2, mouthWidth + 4, mouthHeight + (2 * surprisedPaddingNext) + 4);
@@ -819,13 +934,13 @@ void Animated_Face::snapMouth(int *o) const {
   o[11] = backgroundColor();
 }
 
-uint8_t Animated_Face::takeDirty(zgfx::Rect *out, uint8_t max) {
+uint8_t Animated_Face::takeDirty(FaceRect *out, uint8_t max) {
   uint8_t n = 0;
-  auto add = [&](const zgfx::Rect &r) {
+  auto add = [&](const FaceRect &r) {
     if (!r.empty() && n < max)
       out[n++] = r;
   };
-  const zgfx::Rect full = zr(0, 0, _screenWidth, _screenHeight);
+  const FaceRect full = zr(0, 0, _screenWidth, _screenHeight);
 
   // Debug overlays aren't worth tracking: repaint everything while one is on.
   if (cross_hair || mouthCrosshair) {
@@ -839,7 +954,7 @@ uint8_t Animated_Face::takeDirty(zgfx::Rect *out, uint8_t max) {
   snapEye(LEFT, eyeNow[0]);
   snapEye(RIGHT, eyeNow[1]);
   snapMouth(mouthNow);
-  const zgfx::Rect rectNow[3] = {eyeRect(LEFT), eyeRect(RIGHT), mouthRect()};
+  const FaceRect rectNow[3] = {eyeRect(LEFT), eyeRect(RIGHT), mouthRect()};
 
   if (!_snapValid) {
     add(full);
@@ -853,7 +968,7 @@ uint8_t Animated_Face::takeDirty(zgfx::Rect *out, uint8_t max) {
       if (!changed[i])
         continue;
       add(_snapRect[i]);  // where it was, to erase it
-      if (!(rectNow[i] == _snapRect[i]))
+      if (rectNow[i] != _snapRect[i])
         add(rectNow[i]);  // where it is now
     }
   }
@@ -865,4 +980,3 @@ uint8_t Animated_Face::takeDirty(zgfx::Rect *out, uint8_t max) {
   _snapValid = true;
   return n;
 }
-#endif  // ZGFX_AVAILABLE

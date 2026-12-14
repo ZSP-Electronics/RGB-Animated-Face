@@ -16,9 +16,9 @@
 #define PINK 0xF81F
 #define PURPLE 0x780F
 
-// zGFX backend: the face draws into a zgfx::Canvas supplied per frame instead of owning a target.
-#include <zGFX.h>
-#define ZGFX_AVAILABLE 1
+// The face owns no drawing target and knows no graphics library: it draws through a
+// FaceCanvas handed to render(). Adapters for real targets are in src/canvas/.
+#include "canvas/FaceCanvas.h"
 
 #ifndef RGB565
   #define RGB565(r, g, b) ((uint16_t)((((r)&0xF8) << 8) | (((g)&0xFC) << 3) | ((b) >> 3)))
@@ -49,11 +49,27 @@ enum cardinal_direction {
   C,
 };
 
+// Shape of the mouth (with addMouth). The face eases from one to the next.
+enum class MouthShape : uint8_t {
+  Neutral,    // a closed smile line; setMouthOpen() opens it
+  Smile,      // the lower half of the mouth: a wide smile
+  Frown,      // the neutral line upside down: a sad, downturned mouth
+  Surprised,  // taller and rounder: an open "o"
+};
+
 struct gridPoint {
   int x;
   int y;
 };
 
+// One eyelid: the background-coloured shape that covers part of an eye from its top (TOP)
+// or bottom (BOTTOM) edge. Every y is a depth in pixels, measured from that lid's own edge
+// into the eye; x is measured from the eye's left side. Drawn as one filled polygon: the
+// union of
+//   - a band: depth `height` across the whole eye, its inner corners rounded by `radius`
+//   - a slant: the triangle (0, y1) (width, y2) (x3, y3), filled from the edge in.
+//     y1 = y2 = 0 with the apex at one side gives a slanted lid (angry, sad).
+// All zero: no lid.
 struct eyelid {
   int y1;
   int y2;
@@ -89,22 +105,20 @@ public:
   //*********************************************************************************************
   //  GENERAL METHODS
   //*********************************************************************************************
-#if ZGFX_AVAILABLE
-  // zGFX backend. The face owns no drawing target: size it with begin(), then each UI frame
+  // The face owns no drawing target: size it with begin(), then each frame
   //   1. tick()       advance the animation (rate limited to the frame interval)
-  //   2. takeDirty()  which screen rects changed since the last call -> invalidate them
-  //   3. render()     paint the face into the canvas, from the widget's draw()
-  // render() clears the canvas' clip rect to the background colour first, so it can be called
-  // for just the dirty areas (the zgfx::Screen does this) as well as for a whole frame.
+  //   2. takeDirty()  which rects changed since the last call (nothing to draw if none)
+  //   3. render()     paint the face through a FaceCanvas (see src/canvas/)
+  // render() calls canvas.clear() with the background colour first, so it can repaint just
+  // the dirty areas (a clipping canvas such as ZGFX's) as well as a whole frame.
   void begin(int width, int height, bool dbug = false);
   bool tick();
   // Fills out[] (room for at least MAX_DIRTY) with the rects that need repainting: where
   // each part of the face was and where it is now. Returns the count; 0 if nothing moved.
   static constexpr uint8_t MAX_DIRTY = 8;
-  uint8_t takeDirty(zgfx::Rect *out, uint8_t max = MAX_DIRTY);
-  void render(zgfx::Canvas &c, int originX = 0, int originY = 0);
+  uint8_t takeDirty(FaceRect *out, uint8_t max = MAX_DIRTY);
+  void render(FaceCanvas &c, int originX = 0, int originY = 0);
   uint16_t backgroundColor() const { return _debug ? _FakebgColor : _bgColor; }
-#endif
 
   //void setFramerate(uint8_t fps);
   void setAnimiationSpeed(float value);
@@ -165,17 +179,22 @@ public:
   // How far open the mouth is, 0 (closed line) .. 255 (fully open). Drive it from the audio
   // level while speaking; the face eases toward it. Only affects the neutral mouth shape.
   void setMouthOpen(uint8_t level) { _mouthOpen = level; }
-
-  //*********************************************************************************************
-  //  TOUCH HELPERS
-  //*********************************************************************************************
-  // Blink one eye (or both) now, e.g. a wink when it was tapped.
-  void blinkEye(bool left, bool right) { blink(left, right); }
-  // Which eye is at (x, y) in face coordinates: LEFT, RIGHT or -1. The hit box is the open
-  // eye grown by `margin`, so a blinking eye can still be tapped.
-  int eyeAt(int x, int y, int margin = 20) const;
+  // RGBroboFace::setEyeExpression() picks one for each expression; call this after it to
+  // override that choice.
+  void setMouthShape(MouthShape shape) {
+    mouth_happy = shape == MouthShape::Smile;
+    mouth_sad = shape == MouthShape::Frown;
+    mouth_surprised = shape == MouthShape::Surprised;
+  }
+  MouthShape mouthShape() const {
+    return mouth_happy ? MouthShape::Smile : mouth_sad ? MouthShape::Frown : mouth_surprised ? MouthShape::Surprised : MouthShape::Neutral;
+  }
 
 private:
+  // Interactions (src/interactions/) reach into the face only through the helpers that the
+  // InteractionBase class wraps around this access, so the face's public API stays generic.
+  friend class InteractionBase;
+
   //Arduino_GFX *_display;
   //Arduino_GFX *_display;
 
@@ -185,7 +204,7 @@ private:
   //*********************************************************************************************
   //  PRE-CALCULATIONS AND ACTUAL DRAWINGS
   //*********************************************************************************************
-  // step*(): advance the animation state. Painting is render() (zGFX).
+  // step*(): advance the animation state. Painting is render().
   void stepFace();
   void stepEyes();
   // Spring state of one eased value (see easeTo): float position and velocity, and the int last
@@ -209,12 +228,16 @@ private:
     return m < 3 ? 3 : m;
   }
   void stepMouth();
-#if ZGFX_AVAILABLE
-  void renderEyes(zgfx::Canvas &c, int ox, int oy);
-  void renderMouth(zgfx::Canvas &c, int ox, int oy);
-  void renderCrosshairs(zgfx::Canvas &c, int ox, int oy);
-  zgfx::Rect eyeRect(int side) const;
-  zgfx::Rect mouthRect() const;
+  
+  void renderEyes(FaceCanvas &c, int ox, int oy);
+  void renderMouth(FaceCanvas &c, int ox, int oy);
+  void renderCrosshairs(FaceCanvas &c, int ox, int oy);
+  // fillRoundRect with the shape cleaned up first: nothing if empty, radius clamped to fit.
+  static void roundRect(FaceCanvas &c, int x, int y, int w, int h, int radius, uint16_t color);
+  // One eyelid (see struct eyelid) as a single polygon; x, y is the eye's top-left on screen.
+  void renderLid(FaceCanvas &c, const eyes &e, int side, int x, int y, uint16_t bg);
+  FaceRect eyeRect(int side) const;
+  FaceRect mouthRect() const;
   // Everything render() reads for one part of the face, to tell whether it changed.
   static constexpr int EYE_SNAP = 24;
   static constexpr int MOUTH_SNAP = 12;
@@ -222,9 +245,9 @@ private:
   void snapMouth(int *out) const;
   int _snapEye[2][EYE_SNAP];
   int _snapMouth[MOUTH_SNAP];
-  zgfx::Rect _snapRect[3];
+  FaceRect _snapRect[3];
   bool _snapValid = false;
-#endif
+
   void close(bool left, bool right);
   void open(bool left, bool right);
   void blink(bool left, bool right);
@@ -397,6 +420,7 @@ protected:
       surprisedEyePaddingNext = 0;
   }
 
+  // Target shape of one lid (side: TOP or BOTTOM); the face eases toward it. See struct eyelid.
   void set_eye_lid_position(bool eye, bool side, int y1, int y2, int x3, int y3, int height, int radius);
   //void set_mouth_lid_position(int x1, int x2, int height, int radius);
 

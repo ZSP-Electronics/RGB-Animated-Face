@@ -1,6 +1,7 @@
-// Host-side test for the face: the zGFX widget path and the TFT_eSPI sprite path. No
-// framework, no firmware. From the library root, with ZGFX checked out next to it:
-//   g++ -std=c++17 -Wall -fsanitize=address,undefined -I test/stub -I src -I ../ZGFX/src test/face_host_test.cpp src/*.cpp ../ZGFX/src/*.cpp -o face_test && ./face_test
+// Host-side test for the face: drawn through ZGFX (ZgfxCanvas), through a TFT_eSPI sprite
+// (GfxCanvas), and the interactions. ZGFX is only a test dependency: the library has none.
+// No framework, no firmware. From the library root, with ZGFX checked out next to it:
+//   g++ -std=c++17 -Wall -fsanitize=address,undefined -I test/stub -I src -I ../ZGFX/src test/face_host_test.cpp src/*.cpp src/canvas/*.cpp src/interactions/*.cpp $(find ../ZGFX/src -name '*.cpp') -o face_test && ./face_test
 //
 // Not part of the PlatformIO build (only src/ is).
 //
@@ -8,13 +9,47 @@
 // device, so a member left uninitialised shows up here instead of as stretched or
 // flickering eyes on the panel.
 
-#include "RoboFaceWidget.h"
+#include "RGBRoboFace.h"
+#include "canvas/ZgfxCanvas.h"
+#include "interactions/Interactions.h"
 #include <new>
+#include <string.h>
 #include <vector>
 
 unsigned long g_millis = 0;
 
 using namespace zgfx;
+
+// The smallest zgfx::Widget around the face: what an application wraps it in to put it on
+// a zgfx::Screen (tick -> takeDirty -> invalidate, draw -> render).
+class FaceWidget : public Widget
+{
+public:
+    explicit FaceWidget(const Rect &area) : Widget(area), _face(area.w, area.h) { _face.begin(area.w, area.h); }
+    RGBroboFace &face() { return _face; }
+    void tick()
+    {
+        _face.tick();
+        FaceRect dirty[Animated_Face::MAX_DIRTY];
+        const uint8_t n = _face.takeDirty(dirty);
+        for (uint8_t i = 0; i < n; i++)
+        {
+            Rect r = toZgfx(dirty[i]);
+            r.x += _bounds.x;
+            r.y += _bounds.y;
+            invalidate(r);
+        }
+    }
+    void draw(Canvas &c) override
+    {
+        ZgfxCanvas fc(c);
+        _face.render(fc, _bounds.x, _bounds.y);
+    }
+    bool opaque() const override { return true; }
+
+private:
+    RGBroboFace _face;
+};
 
 static int g_checks = 0;
 static int g_failed = 0;
@@ -34,16 +69,16 @@ static const int SCR_W = 480, SCR_H = 480;
 static const int EYE_W = 130, EYE_H = 160;
 static const int FRAME_MS = 46; // a UI frame that presents: two vsyncs at 12 MHz
 
-// A RoboFaceWidget constructed over junk bytes, configured like UI_Home.
+// A FaceWidget constructed over junk bytes, configured like UI_Home.
 struct JunkFace
 {
-    alignas(RoboFaceWidget) unsigned char mem[sizeof(RoboFaceWidget)];
-    RoboFaceWidget *w;
+    alignas(FaceWidget) unsigned char mem[sizeof(FaceWidget)];
+    FaceWidget *w;
 
     explicit JunkFace(bool animate)
     {
         memset(mem, 0xA5, sizeof(mem));
-        w = new (mem) RoboFaceWidget(Rect{0, 0, SCR_W, SCR_H});
+        w = new (mem) FaceWidget(Rect{0, 0, SCR_W, SCR_H});
         RGBroboFace &f = w->face();
         f.setEyeWidth(EYE_W);
         f.setEyeHeight(EYE_H);
@@ -56,7 +91,7 @@ struct JunkFace
             f.setPositionDistance(15);
         }
     }
-    ~JunkFace() { w->~RoboFaceWidget(); }
+    ~JunkFace() { w->~FaceWidget(); }
 };
 
 // Bounding box of the non-background pixels.
@@ -101,7 +136,7 @@ static void testStillFaceSize()
     CHECK(box.y + box.h / 2 > SCR_H / 2 - 10 && box.y + box.h / 2 < SCR_H / 2 + 10);
 
     // Nothing moves, so nothing is reported dirty.
-    Rect d[Animated_Face::MAX_DIRTY];
+    FaceRect d[Animated_Face::MAX_DIRTY];
     g_millis += FRAME_MS;
     f.tick();
     f.takeDirty(d);
@@ -186,7 +221,7 @@ static void testSpriteAdapter()
         f.setEyeHeight(60);
         f.setBGColor(bg);
         f.setEyeColor(eye);
-        CHECK(spr.buf[0] == 0xA5A5); // begin's probe pixel is put back
+        CHECK(spr.buf[0] == 0xA5A5); // begin() draws nothing
 
         g_millis += 500;
         f.update();
@@ -212,11 +247,184 @@ static void testSpriteAdapter()
     TFT_eSprite::swaps = true;
 }
 
+// An interaction that records what the manager hands it, and makes the protected helpers
+// public so the test can look at the eyes.
+struct Probe : InteractionBase
+{
+    Probe() : InteractionBase("probe") {}
+    using InteractionBase::eyeAt;
+    using InteractionBase::eyeBlinking;
+    using InteractionBase::eyeBounds;
+    int touches = 0, updates = 0, attaches = 0, detaches = 0, lastArg = 0;
+    uint32_t lastNow = 0;
+    TouchInput::Type lastType = TouchInput::Up;
+    bool claim = false;
+    bool onTouch(const TouchInput &t) override { touches++; lastType = t.type; return claim; }
+    void onUpdate(uint32_t now) override { updates++; lastNow = now; }
+    void onAttach() override { attaches++; }
+    void onDetach() override { detaches++; }
+    bool onActivate(int arg) override { lastArg = arg; return true; }
+};
+
+static void settle(RGBroboFace &f, int frames = 80)
+{
+    for (int i = 0; i < frames; i++)
+    {
+        g_millis += FRAME_MS;
+        f.tick();
+    }
+}
+
+static int g_tapEye = -2, g_tapCount = 0;
+static void onTap(InteractionBase &, int eye, void *ctx)
+{
+    g_tapEye = eye;
+    g_tapCount++;
+    CHECK(ctx == &g_tapCount);
+}
+
+static void centreOf(Probe &p, int side, int &x, int &y)
+{
+    int w, h;
+    p.eyeBounds(side, x, y, w, h);
+    x += w / 2;
+    y += h / 2;
+}
+
+// The interaction list (add/find/remove/lifetime) and EyeTouchBlink: touching an eye blinks
+// that eye only, touches elsewhere fall through, and the face itself no longer knows about touch.
+static void testInteractions()
+{
+    srand(3);
+    g_millis = 0;
+    RGBroboFace f(SCR_W, SCR_H);
+    f.begin(SCR_W, SCR_H);
+    f.setEyeWidth(EYE_W);
+    f.setEyeHeight(EYE_H);
+    f.setEyeSpacebetween(20);
+    settle(f);
+
+    InteractionManager m(f);
+    EyeTouchBlink eyeTouch;
+    Probe probe;
+    eyeTouch.setCallback(onTap, &g_tapCount);
+    CHECK(!eyeTouch.attached());
+    CHECK(!eyeTouch.activate()); // not on a face yet
+    CHECK(m.add(eyeTouch));
+    CHECK(m.add(probe));
+    CHECK(!m.add(eyeTouch)); // already in the list
+    CHECK(m.count() == 2);
+    CHECK(m.at(0) == &eyeTouch && m.at(1) == &probe && m.at(2) == nullptr);
+    CHECK(m.find(EyeTouchBlink::NAME) == &eyeTouch);
+    CHECK(m.find("probe") == &probe && m.find("nope") == nullptr);
+    CHECK(probe.attaches == 1);
+
+    // Geometry: the eyes sit either side of the centre, and eyeAt finds them.
+    int lx, ly, rx, ry;
+    centreOf(probe, LEFT, lx, ly);
+    centreOf(probe, RIGHT, rx, ry);
+    CHECK(lx < SCR_W / 2 && rx > SCR_W / 2);
+    CHECK(ly > SCR_H / 2 - 10 && ly < SCR_H / 2 + 10);
+    CHECK(probe.eyeAt(lx, ly) == LEFT && probe.eyeAt(rx, ry) == RIGHT);
+    CHECK(probe.eyeAt(0, 0) == -1);
+    CHECK(!probe.eyeBlinking(LEFT) && !probe.eyeBlinking(RIGHT));
+
+    // Touch the left eye: it blinks, the right does not, the tap is reported and consumed.
+    CHECK(m.touch(TouchInput::Down, lx, ly));
+    CHECK(probe.eyeBlinking(LEFT) && !probe.eyeBlinking(RIGHT));
+    CHECK(g_tapEye == LEFT && g_tapCount == 1);
+    CHECK(probe.touches == 0);
+    // The rest of that finger stays with EyeTouchBlink.
+    CHECK(m.touch(TouchInput::Move, 0, 0));
+    CHECK(m.touch(TouchInput::Up, 0, 0));
+    CHECK(probe.touches == 0);
+    settle(f);
+    CHECK(!probe.eyeBlinking(LEFT)); // and it reopened
+
+    // The right eye, touched just outside its edge (within the 20 px margin).
+    int ex, ey, ew, eh;
+    probe.eyeBounds(RIGHT, ex, ey, ew, eh);
+    CHECK(m.touch(TouchInput::Down, ex + ew + 10, ey + eh / 2));
+    CHECK(probe.eyeBlinking(RIGHT) && !probe.eyeBlinking(LEFT));
+    CHECK(g_tapEye == RIGHT && g_tapCount == 2);
+    m.touch(TouchInput::Up, 0, 0);
+    settle(f);
+    // Beyond the margin it misses.
+    CHECK(!m.touch(TouchInput::Down, ex + ew + 30, ey + eh / 2));
+    CHECK(!probe.eyeBlinking(RIGHT));
+
+    // A touch off the eyes falls through to the next interaction.
+    probe.touches = 0;
+    CHECK(!m.touch(TouchInput::Down, 0, 0));
+    CHECK(probe.touches == 1);
+    probe.claim = true;
+    CHECK(m.touch(TouchInput::Down, 0, 0)); // the probe takes it now...
+    CHECK(m.touch(TouchInput::Up, lx, ly)); // ...and the Up over an eye goes to the probe
+    CHECK(probe.touches == 3 && probe.lastType == TouchInput::Up);
+    CHECK(!probe.eyeBlinking(LEFT));
+    probe.claim = false;
+
+    // Disabled: no touches, no activation.
+    eyeTouch.setEnabled(false);
+    CHECK(!m.touch(TouchInput::Down, lx, ly));
+    CHECK(!probe.eyeBlinking(LEFT));
+    CHECK(!eyeTouch.activate());
+    eyeTouch.setEnabled(true);
+
+    // activate(): by name, one eye or both; bad arguments are refused.
+    CHECK(m.activate(EyeTouchBlink::NAME, RIGHT));
+    CHECK(probe.eyeBlinking(RIGHT) && !probe.eyeBlinking(LEFT));
+    settle(f);
+    CHECK(eyeTouch.activate());
+    CHECK(probe.eyeBlinking(LEFT) && probe.eyeBlinking(RIGHT));
+    settle(f);
+    CHECK(!eyeTouch.activate(7));
+    CHECK(!m.activate("nope"));
+    CHECK(m.activate("probe", 42) && probe.lastArg == 42);
+
+    // setBlinkBoth: touching one eye blinks both.
+    eyeTouch.setBlinkBoth(true);
+    CHECK(m.touch(TouchInput::Down, rx, ry));
+    CHECK(probe.eyeBlinking(LEFT) && probe.eyeBlinking(RIGHT));
+    m.touch(TouchInput::Up, 0, 0);
+    settle(f);
+
+    // update() reaches enabled interactions only.
+    m.update(1234);
+    CHECK(probe.updates == 1 && probe.lastNow == 1234);
+    probe.setEnabled(false);
+    m.update(1300);
+    CHECK(probe.updates == 1);
+    probe.setEnabled(true);
+
+    // remove(), and an interaction destroyed while still in the list.
+    CHECK(m.remove(probe));
+    CHECK(!m.remove(probe));
+    CHECK(probe.detaches == 1 && !probe.attached());
+    CHECK(m.count() == 1);
+    {
+        EyeTouchBlink temp;
+        CHECK(m.add(temp));
+        CHECK(m.count() == 2);
+    }
+    CHECK(m.count() == 1);
+
+    // A manager destroyed first lets go of its interactions.
+    {
+        InteractionManager m2(f);
+        CHECK(m2.add(probe));
+        CHECK(!m.add(probe)); // only one manager at a time
+    }
+    CHECK(!probe.attached());
+    CHECK(m.add(probe));
+}
+
 int main()
 {
     testSpriteAdapter();
     testStillFaceSize();
     testDoubleBufferedAnimation();
+    testInteractions();
 
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

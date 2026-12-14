@@ -1,16 +1,38 @@
 {
   "name": "RGB-Animated-Face",
-  "version": "2.0.0",
-  "description": "Animated robot face (eyes, lids, mouth, 13 expressions) for RGB565 screens. Renders through ZGFX with dirty rectangles; optional TFT_eSPI sprite target.",
-  "keywords": ["face", "eyes", "robot", "animation", "rgb565", "zgfx"],
-  "repository": { "type": "git", "url": "https://github.com/ZSP-Electronics/RGB-Animated-Face.git" },
-  "authors": [{ "name": "Zachary Pina", "maintainer": true }],
+  "version": "3.0.0",
+  "description": "Animated robot face (eyes, lids, mouth, 13 expressions) for RGB565 screens. No graphics library required: draws through a small canvas interface with adapters for TFT_eSPI, Adafruit_GFX, Arduino_GFX, LovyanGFX and ZGFX; reports dirty rectangles. Pluggable interactions (touch an eye to blink).",
+  "keywords": [
+    "face",
+    "eyes",
+    "robot",
+    "animation",
+    "rgb565",
+    "tft_espi",
+    "adafruit_gfx",
+    "zgfx"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ZSP-Electronics/RGB-Animated-Face.git"
+  },
+  "authors": [
+    {
+      "name": "Zachary Pina",
+      "maintainer": true
+    }
+  ],
   "license": "Apache-2.0",
   "frameworks": "arduino",
   "platforms": "*",
-  "dependencies": [
-    { "name": "ZGFX", "version": "https://github.com/ZSP-Electronics/ZGFX.git#v1.0.0" }
-  ],
-  "build": { "srcDir": "src", "includeDir": "src" },
-  "export": { "exclude": ["test", "assets"] }
+  "build": {
+    "srcDir": "src",
+    "includeDir": "src"
+  },
+  "export": {
+    "exclude": [
+      "test",
+      "assets"
+    ]
+  }
 }

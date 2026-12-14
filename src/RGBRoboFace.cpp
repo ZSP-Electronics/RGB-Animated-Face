@@ -5,36 +5,7 @@ RGBroboFace::RGBroboFace(int width, int height)
 RGBroboFace::RGBroboFace()
   : Animated_Face() {}
 
-#if ROBOFACE_TFT_ESPI
-void RGBroboFace::begin(TFT_eSprite *sprite, bool dbug) {
-  _sprite = sprite;
-  _spriteDrawn = false;
-  // TFT_eSPI keeps 16-bit sprites in the byte order its displays want, which is not
-  // necessarily the CPU's. Draw a known colour through the sprite and look.
-  uint16_t *px = sprite ? (uint16_t *)sprite->getPointer() : nullptr;
-  if (px) {
-    const uint16_t keep = px[0];
-    sprite->drawPixel(0, 0, 0x1234);
-    _spriteSwap = px[0] == 0x3412;
-    px[0] = keep;
-  }
-  Animated_Face::begin(sprite ? sprite->width() : 0, sprite ? sprite->height() : 0, dbug);
-}
-
-void RGBroboFace::update() {
-  uint16_t *px = _sprite ? (uint16_t *)_sprite->getPointer() : nullptr;
-  if (!px) return; // no sprite, or createSprite() failed
-  tick();
-  zgfx::Rect dirty[MAX_DIRTY];
-  if (!takeDirty(dirty) && _spriteDrawn) return; // nothing moved: the sprite is still right
-  const int w = _sprite->width(), h = _sprite->height();
-  zgfx::Canvas c(px, w, h);
-  render(c, 0, 0); // clears to the background first, so the old frame does not matter
-  if (_spriteSwap)
-    for (int i = 0; i < w * h; i++) px[i] = (uint16_t)((px[i] >> 8) | (px[i] << 8));
-  _spriteDrawn = true;
-}
-#endif
+// begin(TFT_eSprite*) and update() are inline in RGBRoboFace.h (see the note there).
 
 void RGBroboFace::GoTo_Normal() {
   set_eye_lid_position(LEFT, TOP, 0, 0, 0, 0, 0, 0);
@@ -50,6 +21,27 @@ void RGBroboFace::setEyeExpression(eEmotions emotion) {
   if (emotion != Surprised) {
     setSurpriseEmotion(false);
     GoTo_Normal();
+  }
+
+  // The mouth that goes with each expression (only drawn with addMouth).
+  switch (emotion) {
+    case Happy:
+    case Excited:
+      setMouthShape(MouthShape::Smile);
+      break;
+    case Surprised:
+      setMouthShape(MouthShape::Surprised);
+      break;
+    case Annoyed:
+    case Angry:
+    case Furious:
+    case Disgust:
+    case Sad:
+      setMouthShape(MouthShape::Frown);
+      break;
+    default:  // Normal, Focused, Skeptic, Tired, Sleep
+      setMouthShape(MouthShape::Neutral);
+      break;
   }
 
   switch (emotion) {
@@ -70,7 +62,7 @@ void RGBroboFace::setEyeExpression(eEmotions emotion) {
       set_eye_lid_position(LEFT, TOP, 0, 0, _eyes[LEFT].width, _eyes[LEFT].height / 3, 0, 0);
       set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, _eyes[LEFT].height / 2, 0);
       set_eye_lid_position(RIGHT, TOP, 0, 0, _eyes[RIGHT].width, _eyes[RIGHT].height / 2, 0, 0);
-      set_eye_lid_position(RIGHT, BOTTOM, _eyes[RIGHT].height, _eyes[RIGHT].height, 0, _eyes[RIGHT].height / 2, 0, 0);
+      set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, _eyes[RIGHT].height / 2, 0, 0);  // slant up from the bottom edge
       break;
     case Happy:
       set_eye_lid_position(LEFT, TOP, 0, 0, 0, 0, 0, 0);
