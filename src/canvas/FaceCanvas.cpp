@@ -50,3 +50,17 @@ void FaceCanvas::fillPolygon(const FacePoint *pts, int n, uint16_t color) {
     drawLine(a.x, a.y, b.x, b.y, color);
   }
 }
+
+uint16_t FaceGradient::midpoint() const {
+  if (kind == Solid) return c0;
+  const int r = (((c0 >> 11) & 0x1F) + ((c1 >> 11) & 0x1F) + 1) / 2;
+  const int g = (((c0 >> 5) & 0x3F) + ((c1 >> 5) & 0x3F) + 1) / 2;
+  const int b = ((c0 & 0x1F) + (c1 & 0x1F) + 1) / 2;
+  return (uint16_t)((r << 11) | (g << 5) | b);
+}
+
+// Targets without gradient fills: one solid colour, the blend halfway between the two.
+void FaceCanvas::fillRoundRectGradient(int x, int y, int w, int h, int radius, const FaceGradient &g,
+                                       const FaceRect &) {
+  fillRoundRect(x, y, w, h, radius, g.midpoint());
+}

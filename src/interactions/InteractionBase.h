@@ -1,107 +1,64 @@
 #ifndef INTERACTION_BASE_H
 #define INTERACTION_BASE_H
 
-// Base class for an interaction: something the face does in response to an input (a touch,
-// a timer, a call from the sketch) that is not part of every face, so it lives here instead
-// of in Animated_Face / RGBroboFace.
+// Base class for an interaction: an "if" and an action, run by the face every frame.
 //
-// To make one:
-//   1. Derive from InteractionBase and pass a unique name to its constructor.
-//   2. Override the hooks you need: onTouch(), onUpdate(), onActivate(), onAttach(), onDetach().
-//      Each one only runs while the interaction is enabled and added to an InteractionManager.
-//   3. Use the protected helpers (face(), eyeAt(), blinkEyes(), notify(), ...) to read and
-//      move the face. They are the only route into the face's internals.
-//   4. Add it to an InteractionManager with add(). The manager calls the hooks.
-// See EyeTouchBlink for a complete example.
+//   class WakeOnVoice : public InteractionBase {
+//   public:
+//     WakeOnVoice &attach(const SharedValue<int> *level) { _level = level; return *this; }
+//   protected:
+//     bool check() override { return _level && _level->get() > 600; }   // the if
+//     void perform() override { face().setEyeExpression(Happy); }       // the action
+//   private:
+//     const SharedValue<int> *_level = nullptr;
+//   };
+//
+// Each interaction declares its own attach() taking the SharedValues it needs (see
+// SharedValue.h), so its inputs are always lock-protected, and a wrong one is a compile
+// error. check() and perform() run in the task that calls face.tick(), so they may use the
+// face freely (its public API: expressions, colours, mouth, blinkEyes(), eyeAt(), ...).
+// Keep them short: they run inside the frame.
 
-#include <Arduino.h>
 #include "../RGBRoboFace.h"
+#include "SharedValue.h"
 
-class InteractionManager;
-
-// A touch in face coordinates: (0, 0) is the top-left of the area the face renders into.
-struct TouchInput {
-  enum Type : uint8_t { Down, Move, Up };
-  Type type;
-  int x;
-  int y;
-};
+class InteractionList;
 
 class InteractionBase {
 public:
-  // Called by notify(): `source` is the interaction that fired, `arg` is interaction-specific
-  // (EyeTouchBlink passes the eye that was tapped).
-  using Callback = void (*)(InteractionBase &source, int arg, void *ctx);
-
-  // `name` must outlive the interaction (a string literal is fine). Used by find()/activate().
-  explicit InteractionBase(const char *name) : _name(name) {}
-  virtual ~InteractionBase();  // removes itself from its manager
-
+  InteractionBase() {}
+  // Leaves the list it is in, so an interaction may be destroyed while added.
+  virtual ~InteractionBase();
   InteractionBase(const InteractionBase &) = delete;
   InteractionBase &operator=(const InteractionBase &) = delete;
 
-  const char *name() const { return _name; }
-
-  // Disabled interactions stay in the list but receive nothing and cannot be activated.
-  void setEnabled(bool on) { _enabled = on; }
-  bool enabled() const { return _enabled; }
-
-  // True once added to an InteractionManager (and so bound to a face).
-  bool attached() const { return _face != nullptr; }
-
-  void setCallback(Callback fn, void *ctx = nullptr) {
-    _callback = fn;
-    _callbackCtx = ctx;
+  // isEnabled(true / false) switches an interaction on or off in one line. Off, it stays in
+  // the list with its inputs but is skipped. Safe from any task or interrupt, at any time.
+  //   eyeTouch.isEnabled(false);                                  // while running
+  //   interactions.add(eyeTouch).attach(&touch).isEnabled(false); // added, but starts off
+  InteractionBase &isEnabled(bool on) {
+    _enabled.set(on);
+    return *this;
   }
+  bool isEnabled() const { return _enabled.get(); }  // no argument: is it on?
 
-  // Trigger the interaction from code instead of from its usual input. `arg` means whatever
-  // the interaction says it means; -1 is "no argument". False if disabled, not attached, or
-  // the interaction declined.
-  bool activate(int arg = -1);
+  // In an Interactions list (add() succeeded and it has not been removed).
+  bool added() const { return _list != nullptr; }
 
 protected:
-  //*********************************************************************************************
-  //  HOOKS: override what the interaction needs
-  //*********************************************************************************************
-  virtual void onAttach() {}                                 // just added to a manager
-  virtual void onDetach() {}                                 // about to be removed
-  virtual bool onTouch(const TouchInput &) { return false; } // true = handled, stop dispatch
-  virtual void onUpdate(uint32_t /*nowMs*/) {}               // once per manager update()
-  virtual bool onActivate(int /*arg*/) { return false; }     // see activate()
+  virtual bool check() = 0;   // true: run perform() this frame
+  virtual void perform() = 0;
 
-  //*********************************************************************************************
-  //  HELPERS: only valid while attached()
-  //*********************************************************************************************
+  // Only valid inside check() / perform().
   RGBroboFace &face() { return *_face; }
-  const RGBroboFace &face() const { return *_face; }
-
-  // Fire the callback, if one is set.
-  void notify(int arg);
-
-  // Eye geometry, in face coordinates. side is LEFT or RIGHT.
-  bool hasEye(int side) const;  // false for RIGHT on a one-eyed face
-  // The eye's box at its full open height, centred where the eye is now, so it does not
-  // shrink while the eye blinks or a lid covers part of it.
-  void eyeBounds(int side, int &x, int &y, int &w, int &h) const;
-  // Which eye is at (x, y): LEFT, RIGHT or -1. The hit box is eyeBounds() grown by `margin`;
-  // where the two overlap the nearer eye wins.
-  int eyeAt(int x, int y, int margin = 0) const;
-
-  // Eye animation.
-  bool eyeBlinking(int side) const;
-  void blinkEyes(bool left, bool right);  // close, then reopen
-  void closeEyes(bool left, bool right);  // stay shut until openEyes()
-  void openEyes(bool left, bool right);
+  unsigned long now() const { return _now; }  // millis() of this frame
 
 private:
-  friend class InteractionManager;
-  const char *_name;
-  bool _enabled = true;
+  friend class InteractionList;
+  InteractionList *_list = nullptr;
   RGBroboFace *_face = nullptr;
-  InteractionManager *_owner = nullptr;
-  InteractionBase *_next = nullptr;  // the manager's list is linked through the interactions
-  Callback _callback = nullptr;
-  void *_callbackCtx = nullptr;
+  FaceFlag _enabled{true};
+  unsigned long _now = 0;
 };
 
 #endif

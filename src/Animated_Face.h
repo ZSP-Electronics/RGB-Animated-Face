@@ -83,7 +83,9 @@ struct eyes {
   int width;
   int height;
   int radius;
-  uint16_t color;
+  uint16_t color;     // solid colour, or the gradient's first colour
+  uint16_t color2;    // the gradient's second colour (== color when solid)
+  uint8_t gradient;   // FaceGradient::Kind
   int distanceCenterX;
   int distanceCenterY;
   int heightOffset;
@@ -95,6 +97,16 @@ struct eyes {
 };
 
 
+
+// Something tick() runs once per frame, before the face moves. The interaction list
+// (src/interactions/Interactions.h) registers itself as the face's hook.
+class FaceFrameHook {
+public:
+  virtual void onFrame(unsigned long now) = 0;
+
+protected:
+  ~FaceFrameHook() {}
+};
 
 class Animated_Face {
 public:
@@ -112,7 +124,11 @@ public:
   // render() calls canvas.clear() with the background colour first, so it can repaint just
   // the dirty areas (a clipping canvas such as ZGFX's) as well as a whole frame.
   void begin(int width, int height, bool dbug = false);
+  // Advances one frame (when one is due): runs the frame hook (the interactions), then
+  // moves the face. True if a frame ran.
   bool tick();
+  void setFrameHook(FaceFrameHook *hook) { _frameHook = hook; }
+  FaceFrameHook *frameHook() const { return _frameHook; }
   // Fills out[] (room for at least MAX_DIRTY) with the rects that need repainting: where
   // each part of the face was and where it is now. Returns the count; 0 if nothing moved.
   static constexpr uint8_t MAX_DIRTY = 8;
@@ -126,9 +142,24 @@ public:
   //*********************************************************************************************
   //  FACE SETTERS
   //*********************************************************************************************
+  // Colour changes fade from the current colour to the new one over setColorFadeTime().
+  // Colours set before the first tick() apply at once, so the face does not fade in from
+  // the defaults at start-up.
   void setEyeColor(uint16_t color);
   void setEyeColor(uint16_t l_color, uint16_t r_color);
+  // Gradient eyes: FaceGradient::vertical(top, bottom), horizontal(left, right) or
+  // radial(centre, edge), fitted to each eye. Drawn as a gradient by canvases that support
+  // it (ZgfxCanvas, ZGFX 2.1+); others fill the colour halfway between the two. Both colours
+  // fade like any colour change; a change of direction is instant.
+  void setEyeColor(const FaceGradient &g);
+  void setEyeColor(const FaceGradient &left, const FaceGradient &right);
+  // An eye's colour now (mid-fade included). side is LEFT or RIGHT.
+  FaceGradient eyeColor(int side) const;
   void setBGColor(uint16_t color);
+  void setMouthColor(uint16_t color);
+  // How long a colour change takes, in ms (default 300). 0 switches instantly.
+  void setColorFadeTime(uint16_t ms) { _colorFadeMs = ms; }
+  bool colorFading() const;
 
   void setCrosshair(bool active);
   //void setSectorLines(bool active);
@@ -186,15 +217,60 @@ public:
     mouth_sad = shape == MouthShape::Frown;
     mouth_surprised = shape == MouthShape::Surprised;
   }
+  
   MouthShape mouthShape() const {
     return mouth_happy ? MouthShape::Smile : mouth_sad ? MouthShape::Frown : mouth_surprised ? MouthShape::Surprised : MouthShape::Neutral;
   }
 
-private:
-  // Interactions (src/interactions/) reach into the face only through the helpers that the
-  // InteractionBase class wraps around this access, so the face's public API stays generic.
-  friend class InteractionBase;
+  //*********************************************************************************************
+  //  EYE QUERIES AND ACTIONS (face coordinates: 0, 0 is the top-left of the face's area)
+  //*********************************************************************************************
+  // side is LEFT or RIGHT. A cyclops face has only LEFT.
+  bool hasEye(int side) const { return side == LEFT || (side == RIGHT && !cyclops); }
+  // The eye's box at its full open height, centred where the eye is now, so it does not
+  // shrink while the eye blinks or a lid covers part of it.
+  FaceRect eyeBounds(int side) const;
+  // Which eye is at (x, y): LEFT, RIGHT or -1. The box is eyeBounds() grown by `margin`;
+  // where two overlap, the nearer eye wins.
+  int eyeAt(int x, int y, int margin = 0) const;
+  bool eyeBlinking(int side) const { return (side == LEFT || side == RIGHT) && _eyes[side].blinking; }
+  void blinkEyes(bool left = true, bool right = true) { blink(left, right); }  // close, then reopen
+  void closeEyes(bool left = true, bool right = true) { close(left, right); }  // shut until openEyes()
+  void openEyes(bool left = true, bool right = true) { open(left, right); }
 
+  //*********************************************************************************************
+  //  SHAKING AND TEARS
+  //*********************************************************************************************
+  // Shake the whole face side to side, up to `amplitude` px, dying away over `durationMs`;
+  // one side-to-side swing takes `periodMs`. Not eased, so it stays sharp. A new shake
+  // replaces one in progress.
+  void shake(uint16_t durationMs = 600, uint8_t amplitude = 6, uint16_t periodMs = 100);
+  bool shaking() const { return _shakeMs != 0; }
+  // Tears: drops falling from under each eye, over and over, until turned off.
+  void setTears(bool on);
+  bool tears() const { return _tears; }
+  void setTearColor(uint16_t color) { _tearColor = color; }
+
+private:
+  FaceFrameHook *_frameHook = nullptr;
+
+  // shake()
+  unsigned long _shakeStart = 0;
+  uint16_t _shakeMs = 0;  // 0: not shaking
+  uint8_t _shakeAmp = 0;
+  uint16_t _shakePeriod = 100;
+  int shakeOffset(unsigned long now);
+
+  // setTears()
+  static constexpr uint16_t TEAR_PERIOD_MS = 900;  // one drop's fall
+  bool _tears = false;
+  unsigned long _tearStart = 0;
+  float _tearPhase = 0;  // 0..1 through the current fall
+  uint16_t _tearColor = 0x551F;  // light blue
+  // Drop k (0 or 1, half a fall apart) under eye `side`, and the column all drops fall in.
+  FaceRect tearDrop(int side, int k) const;
+  FaceRect tearColumn(int side) const;
+  void renderTears(FaceCanvas &c, int ox, int oy);
   //Arduino_GFX *_display;
   //Arduino_GFX *_display;
 
@@ -232,21 +308,56 @@ private:
   void renderEyes(FaceCanvas &c, int ox, int oy);
   void renderMouth(FaceCanvas &c, int ox, int oy);
   void renderCrosshairs(FaceCanvas &c, int ox, int oy);
+  // One eyelid (see struct eyelid) as a single polygon; x, y is the eye's top-left on screen.
+  void renderLid(FaceCanvas &c, const eyes &e, int side, int x, int y, uint16_t bg);   
+
   // fillRoundRect with the shape cleaned up first: nothing if empty, radius clamped to fit.
   static void roundRect(FaceCanvas &c, int x, int y, int w, int h, int radius, uint16_t color);
-  // One eyelid (see struct eyelid) as a single polygon; x, y is the eye's top-left on screen.
-  void renderLid(FaceCanvas &c, const eyes &e, int side, int x, int y, uint16_t bg);
+  // The same, shaded by g across box (g may be solid: then it is the call above).
+  static void roundRect(FaceCanvas &c, int x, int y, int w, int h, int radius, const FaceGradient &g,
+                        const FaceRect &box);
+  
   FaceRect eyeRect(int side) const;
   FaceRect mouthRect() const;
+
   // Everything render() reads for one part of the face, to tell whether it changed.
-  static constexpr int EYE_SNAP = 24;
+  static constexpr int EYE_SNAP = 28;
   static constexpr int MOUTH_SNAP = 12;
   void snapEye(int side, int *out) const;
   void snapMouth(int *out) const;
   int _snapEye[2][EYE_SNAP];
   int _snapMouth[MOUTH_SNAP];
+
   FaceRect _snapRect[3];
+  uint16_t _snapBg = 0;  // a background change repaints everything, not just the parts
   bool _snapValid = false;
+
+    //*********************************************************************************************
+  //  COLOUR HELPERS
+  //*********************************************************************************************
+  // Linear interpolation: a at t = 0, b at t = 1.
+  static float lerp(float a, float b, float t) { return a + (b - a) * t; }
+  // The RGB565 colour t of the way from `from` to `to` (t is clamped to 0..1), blended per
+  // channel: 0.5 between RED and BLUE is a mid purple.
+  static uint16_t get_color_gradient(uint16_t from, uint16_t to, float t);
+
+  // Colour fades (see setColorFadeTime). Each one blends its colour from `from` to `to`.
+  // _L2 / _R2 are the eyes' second gradient colours.
+  enum { FADE_EYE_L, FADE_EYE_R, FADE_EYE_L2, FADE_EYE_R2, FADE_MOUTH, FADE_BG, FADE_COUNT };
+
+  struct ColorFade {
+    uint16_t from = 0;
+    uint16_t to = 0;
+    unsigned long start = 0;
+    bool active = false;
+  };
+
+  ColorFade _fade[FADE_COUNT];
+  uint16_t _colorFadeMs = 300;
+  uint16_t &fadeColorRef(int which);
+  void fadeColor(int which, uint16_t to);
+  void fadeEye(int side, const FaceGradient &g);
+  void stepColors();
 
   void close(bool left, bool right);
   void open(bool left, bool right);
@@ -423,10 +534,5 @@ protected:
   // Target shape of one lid (side: TOP or BOTTOM); the face eases toward it. See struct eyelid.
   void set_eye_lid_position(bool eye, bool side, int y1, int y2, int x3, int y3, int height, int radius);
   //void set_mouth_lid_position(int x1, int x2, int height, int radius);
-
-  // // Bottom happy eyelids offset
-  // int eyelidsHappyBottomOffsetMax;
-  // int eyelidsHappyBottomOffset = 0;
-  // int eyelidsHappyBottomOffsetNext = 0;
 };
 #endif

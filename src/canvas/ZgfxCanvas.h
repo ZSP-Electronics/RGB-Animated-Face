@@ -11,6 +11,9 @@
 // zgfx::Screen can repaint just the dirty areas. toZgfx() converts the rects takeDirty()
 // reports, for invalidate().
 //
+// Gradient eyes (FaceGradient) are drawn with ZGFX's gradient fills, so this adapter needs
+// ZGFX 2.1.0 or later.
+//
 // Header-only: include it from the sketch. Needs ZGFX in the project; the face itself does not.
 
 #include <zGFX.h>
@@ -33,6 +36,28 @@ public:
     zgfx::Point zp[MAX_POLY];
     for (int i = 0; i < n; i++) zp[i] = zgfx::Point{pts[i].x, pts[i].y};
     _c.fillPolygon(zp, n, color, zgfx::FillRule::EvenOdd);
+  }
+
+  // ZGFX 2.1's gradient fills. The gradient is fitted to `box`, not the shape.
+  void fillRoundRectGradient(int x, int y, int w, int h, int r, const FaceGradient &g,
+                             const FaceRect &box) override {
+    _c.fillRoundRect(zgfx::Rect{(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h}, r, toZgfx(g, box));
+  }
+
+  // A FaceGradient as a zgfx::Gradient running across `box`.
+  static zgfx::Gradient toZgfx(const FaceGradient &g, const FaceRect &box) {
+    const zgfx::Rect r = ::toZgfx(box);
+    switch (g.kind) {
+      case FaceGradient::Horizontal: return zgfx::Gradient::horizontal(r, g.c0, g.c1);
+      case FaceGradient::Radial: {
+        // Centre of the box out to its farther edge, so the edge colour reaches the sides.
+        const int radius = (box.w > box.h ? box.w : box.h) / 2;
+        return zgfx::Gradient::radial(zgfx::Point{(int16_t)(box.x + box.w / 2), (int16_t)(box.y + box.h / 2)},
+                                      radius, g.c0, g.c1);
+      }
+      case FaceGradient::Vertical: return zgfx::Gradient::vertical(r, g.c0, g.c1);
+      default: return zgfx::Gradient::vertical(r, g.c0, g.c0);
+    }
   }
 
   zgfx::Canvas &target() { return _c; }

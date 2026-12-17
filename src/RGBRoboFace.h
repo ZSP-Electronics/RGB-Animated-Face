@@ -85,6 +85,8 @@ public:
   //void ClearVariations();
 
   void setEyeExpression(eEmotions emotion);
+  // The last expression set (Normal before any).
+  eEmotions expression() const { return _lastEmotion < 0 ? Normal : (eEmotions)_lastEmotion; }
 
 
 

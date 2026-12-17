@@ -23,6 +23,8 @@ void Animated_Face::begin(int width, int height, bool dbug) {
 bool Animated_Face::tick() {
   if (millis() - fpsTimer < (unsigned long)_frameInterval)
     return false;
+  if (_frameHook)
+    _frameHook->onFrame(millis());  // the interactions: their changes show this frame
   stepFace();
   fpsTimer = millis();
   setup_complete = true;
@@ -30,15 +32,10 @@ bool Animated_Face::tick() {
 }
 
 void Animated_Face::init() {
-
-  // Init Display
-  // canvasGfx->begin();
-  // canvasGfx->fillScreen(_bgColor);
-  // canvasGfx->flush();
-  //canvasGfx->setDirectUseColorIndex(true);
-  //eyeLheightCurrent = 1;    // start with closed eyes
-  //eyeRheightCurrent = 1;    // start with closed eyes
-  //setFramerate(frameRate);  // calculate frame interval based on defined frameRate
+  for (int i = 0; i < FADE_COUNT; i++)
+    _fade[i].active = false;  // the colours are reset below
+  _shakeMs = 0;
+  _tears = false;
 
   // BUILD DEFAULT FACE
   // DEFAULT Position
@@ -55,7 +52,8 @@ void Animated_Face::init() {
     _eyes[i].distanceCenterX = spaceBetweenDefault;
     if (mouthActive) _eyes[i].distanceCenterY = spaceHeightDefault;
     else _eyes[i].distanceCenterY = 0;
-    _eyes[i].color = _eyeColorDefault;
+    _eyes[i].color = _eyes[i].color2 = _eyeColorDefault;
+    _eyes[i].gradient = FaceGradient::Solid;
     _eyes[i].open = false;
     _eyes[i].blinking = false;
 
@@ -90,16 +88,6 @@ void Animated_Face::init() {
   mouthHeight = mouthHeightNext = mouthHeightDefault;
   mouthRadius = mouthRadiusNext = mouthRadiusDefault;
   mouthPadding = mouthPaddingNext = mouthPaddingDefault;
-
-  // #ifdef FACE_DEBUG
-  //   debug();
-  // #endif
-
-  // Init Touch
-  // if (touch) {
-  //   _touchDrv = touch;
-  //   _touchDrv->init();
-  // }
 }
 
 void Animated_Face::close(bool left, bool right) {
@@ -131,6 +119,70 @@ void Animated_Face::open(bool left, bool right) {
 void Animated_Face::blink(bool left, bool right) {
   close(left, right);
   open(left, right);
+}
+
+void Animated_Face::shake(uint16_t durationMs, uint8_t amplitude, uint16_t periodMs) {
+  _shakeStart = millis();
+  _shakeMs = durationMs;
+  _shakeAmp = amplitude;
+  _shakePeriod = periodMs ? periodMs : 1;
+}
+
+// This step's sideways offset: a sine swing that shrinks to nothing over the shake.
+int Animated_Face::shakeOffset(unsigned long now) {
+  if (!_shakeMs)
+    return 0;
+  const unsigned long t = now - _shakeStart;
+  if (t >= _shakeMs) {
+    _shakeMs = 0;
+    return 0;
+  }
+  const float fade = 1.0f - (float)t / _shakeMs;
+  return (int)lroundf(_shakeAmp * fade * sinf(6.2831853f * (float)t / _shakePeriod));
+}
+
+void Animated_Face::setTears(bool on) {
+  if (on && !_tears) {
+    _tearStart = millis();
+    _tearPhase = 0;
+  }
+  _tears = on;
+}
+
+FaceRect Animated_Face::tearColumn(int side) const {
+  const FaceRect b = eyeBounds(side);
+  if (b.empty())
+    return b;
+  const int w = b.w / 6 > 3 ? b.w / 6 : 3;
+  const int h = w + w / 2;
+  const int fall = b.h * 2 / 3 > h * 2 ? b.h * 2 / 3 : h * 2;
+  return FaceRect{(int16_t)(b.x + b.w / 2 - w / 2), (int16_t)(b.y + b.h + 2), (int16_t)w, (int16_t)(fall + h)};
+}
+
+FaceRect Animated_Face::tearDrop(int side, int k) const {
+  FaceRect col = tearColumn(side);
+  if (col.empty())
+    return col;
+  float p = _tearPhase + 0.5f * k;
+  if (p >= 1.0f)
+    p -= 1.0f;
+  const int h = col.w + col.w / 2;
+  col.y += (int16_t)(p * (col.h - h));
+  col.h = h;
+  return col;
+}
+
+void Animated_Face::renderTears(FaceCanvas &c, int ox, int oy) {
+  if (!_tears)
+    return;
+  for (int side = LEFT; side <= RIGHT; side++) {
+    if (!hasEye(side))
+      continue;
+    for (int k = 0; k < 2; k++) {
+      const FaceRect d = tearDrop(side, k);
+      roundRect(c, ox + d.x, oy + d.y, d.w, d.h, d.w / 2, _tearColor);
+    }
+  }
 }
 
 void Animated_Face::setFaceHorizontalOffset(int16_t offset) {
@@ -280,16 +332,104 @@ void Animated_Face::setEyeSpacebetween(int leftEye, int rightEye) {
 }
 
 void Animated_Face::setEyeColor(uint16_t color) {
-  _eyes[LEFT].color = _eyes[RIGHT].color = color;
+  setEyeColor(color, color);
 }
 
+// A solid colour fades both gradient colours to it, so a gradient eye blends into a solid one.
 void Animated_Face::setEyeColor(uint16_t l_color, uint16_t r_color) {
-  _eyes[LEFT].color = l_color;
-  _eyes[RIGHT].color = r_color;
+  fadeEye(LEFT, FaceGradient::solid(l_color));
+  fadeEye(RIGHT, FaceGradient::solid(r_color));
+}
+
+void Animated_Face::setEyeColor(const FaceGradient &g) {
+  setEyeColor(g, g);
+}
+
+void Animated_Face::setEyeColor(const FaceGradient &left, const FaceGradient &right) {
+  fadeEye(LEFT, left);
+  fadeEye(RIGHT, right);
+}
+
+// The direction switches at once (when there is one: a solid colour keeps the current one,
+// so the gradient fades out evenly); the colours fade.
+void Animated_Face::fadeEye(int side, const FaceGradient &g) {
+  const bool solid = g.kind == FaceGradient::Solid;
+  if (!solid) _eyes[side].gradient = g.kind;
+  fadeColor(side == LEFT ? FADE_EYE_L : FADE_EYE_R, g.c0);
+  fadeColor(side == LEFT ? FADE_EYE_L2 : FADE_EYE_R2, solid ? g.c0 : g.c1);
+}
+
+FaceGradient Animated_Face::eyeColor(int side) const {
+  const eyes &e = _eyes[side == RIGHT ? RIGHT : LEFT];
+  if (e.gradient == FaceGradient::Solid || e.color == e.color2) return FaceGradient::solid(e.color);
+  return FaceGradient{(FaceGradient::Kind)e.gradient, e.color, e.color2};
 }
 
 void Animated_Face::setBGColor(uint16_t color) {
-  _bgColor = color;
+  fadeColor(FADE_BG, color);
+}
+
+void Animated_Face::setMouthColor(uint16_t color) {
+  fadeColor(FADE_MOUTH, color);
+}
+
+//*********************************************************************************************
+//  COLOUR FADES
+//*********************************************************************************************
+uint16_t Animated_Face::get_color_gradient(uint16_t from, uint16_t to, float t) {
+  if (t <= 0.0f) return from;
+  if (t >= 1.0f) return to;
+  const int r = (int)lroundf(lerp((float)((from >> 11) & 0x1F), (float)((to >> 11) & 0x1F), t));
+  const int g = (int)lroundf(lerp((float)((from >> 5) & 0x3F), (float)((to >> 5) & 0x3F), t));
+  const int b = (int)lroundf(lerp((float)(from & 0x1F), (float)(to & 0x1F), t));
+  return (uint16_t)((r << 11) | (g << 5) | b);
+}
+
+uint16_t &Animated_Face::fadeColorRef(int which) {
+  switch (which) {
+    case FADE_EYE_L: return _eyes[LEFT].color;
+    case FADE_EYE_R: return _eyes[RIGHT].color;
+    case FADE_EYE_L2: return _eyes[LEFT].color2;
+    case FADE_EYE_R2: return _eyes[RIGHT].color2;
+    case FADE_MOUTH: return _mouthColor;
+    default: return _bgColor;
+  }
+}
+
+// Start fading one colour toward `to`, from wherever it is now (mid-fade included).
+void Animated_Face::fadeColor(int which, uint16_t to) {
+  uint16_t &c = fadeColorRef(which);
+  ColorFade &f = _fade[which];
+  if (!setup_complete || _colorFadeMs == 0) {  // not animating yet, or fades turned off
+    c = to;
+    f.active = false;
+    return;
+  }
+  if (f.active ? f.to == to : c == to)
+    return;  // already there, or already heading there
+  f.from = c;
+  f.to = to;
+  f.start = millis();
+  f.active = true;
+}
+
+void Animated_Face::stepColors() {
+  const unsigned long now = millis();
+  for (int i = 0; i < FADE_COUNT; i++) {
+    ColorFade &f = _fade[i];
+    if (!f.active)
+      continue;
+    const float t = _colorFadeMs ? (float)(now - f.start) / _colorFadeMs : 1.0f;
+    fadeColorRef(i) = get_color_gradient(f.from, f.to, t);
+    if (t >= 1.0f)
+      f.active = false;
+  }
+}
+
+bool Animated_Face::colorFading() const {
+  for (int i = 0; i < FADE_COUNT; i++)
+    if (_fade[i].active) return true;
+  return false;
 }
 
 void Animated_Face::setCuriosity(bool active, int interval, int variation) {
@@ -443,6 +583,7 @@ void Animated_Face::stepFace() {
   _lastStepMs = nowMs;
   _stepDt = dt < 1.0f ? 1.0f : (dt > 60.0f ? 60.0f : dt);
   _stepAlpha = 1.0f - powf(_cur_value, _stepDt / 20.0f);
+  stepColors();
 
   if (idle) {
     if (millis() >= idleAnimationTimer) {
@@ -465,9 +606,16 @@ void Animated_Face::stepFace() {
   _faceCenter_x += ((_faceCenter_xNext + _horizontal_padding) - _faceCenter_x) * _stepAlpha;
   _faceCenter_y += ((_faceCenter_yNext + _vertical_padding) - _faceCenter_y) * _stepAlpha;
 
+  if (_tears)
+    _tearPhase = (float)((nowMs - _tearStart) % TEAR_PERIOD_MS) / TEAR_PERIOD_MS;
+
+  // A shake moves everything placed from the centre this step, without being eased into it.
+  const int shakeX = shakeOffset(nowMs);
+  _faceCenter_x += shakeX;
   if (mouthActive)
     stepMouth();
   stepEyes();
+  _faceCenter_x -= shakeX;
 }
 
 void Animated_Face::setAnimiationSpeed(float value) {
@@ -696,11 +844,24 @@ void Animated_Face::roundRect(FaceCanvas &c, int x, int y, int w, int h, int rad
   c.fillRoundRect(x, y, w, h, radius < 0 ? 0 : radius > limit ? limit : radius, color);
 }
 
+void Animated_Face::roundRect(FaceCanvas &c, int x, int y, int w, int h, int radius, const FaceGradient &g,
+                              const FaceRect &box) {
+  if (g.isSolid()) {
+    roundRect(c, x, y, w, h, radius, g.c0);
+    return;
+  }
+  if (w <= 0 || h <= 0)
+    return;
+  const int limit = (w < h ? w : h) / 2;
+  c.fillRoundRectGradient(x, y, w, h, radius < 0 ? 0 : radius > limit ? limit : radius, g, box);
+}
+
 void Animated_Face::render(FaceCanvas &c, int ox, int oy) {
   c.clear(backgroundColor());  // the whole target, or just the area being repainted
   if (mouthActive)
     renderMouth(c, ox, oy);
   renderEyes(c, ox, oy);
+  renderTears(c, ox, oy);
   renderCrosshairs(c, ox, oy);
 }
 
@@ -711,7 +872,12 @@ void Animated_Face::renderEyes(FaceCanvas &c, int ox, int oy) {
   // Basic eye shapes
   for (int s = 0; s < sides; s++) {
     const eyes &e = _eyes[s];
-    roundRect(c, ox + e.cX, oy + e.cY - surprisedEyePadding, e.width, e.height + (2 * surprisedEyePadding), e.radius, e.color);
+    const int x = ox + e.cX, y = oy + e.cY - surprisedEyePadding;
+    const int h = e.height + (2 * surprisedEyePadding);
+    // A gradient runs across the eye's full open height, so it holds still while it blinks.
+    const int openH = _eyes[s == LEFT ? LEFT_DEFAULT : RIGHT_DEFAULT].height + (2 * surprisedEyePadding);
+    const FaceRect box = {(int16_t)x, (int16_t)(y + h / 2 - openH / 2), (int16_t)e.width, (int16_t)openH};
+    roundRect(c, x, y, e.width, h, e.radius, eyeColor(s), box);
   }
 
   // Lids: one background-coloured polygon each, painted over the eye
@@ -754,7 +920,6 @@ void Animated_Face::renderLid(FaceCanvas &c, const eyes &e, int side, int x, int
   // A top band covers H rows starting at the edge row, so it reaches depth H - 1.
   const int bandDepth = side == TOP ? H - 1 : H;
   auto bandFar = [&](int u) -> float { return H > 0 ? (float)bandDepth - arc(bandUU(u)) : 0.0f; };
-  auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
   auto slantAt = [&](int u) -> float {
     if (!slant) return 0.0f;
     const int uc = u < 0 ? 0 : u > w ? w : u;
@@ -884,7 +1049,40 @@ FaceRect Animated_Face::eyeRect(int side) const {
   if (side == RIGHT && cyclops)
     return zr(0, 0, 0, 0);
   const eyes &e = _eyes[side];
-  return zr(e.cX - 2, e.cY - surprisedEyePadding - 2, e.width + 4, e.height + (2 * surprisedEyePadding) + 4);
+  const FaceRect r = zr(e.cX - 2, e.cY - surprisedEyePadding - 2, e.width + 4, e.height + (2 * surprisedEyePadding) + 4);
+  if (!_tears)
+    return r;
+  // and the tears falling below it
+  const FaceRect t = tearColumn(side);
+  const int x0 = r.x < t.x ? r.x : t.x, y0 = r.y < t.y ? r.y : t.y;
+  const int x1 = r.x + r.w > t.x + t.w ? r.x + r.w : t.x + t.w;
+  const int y1 = r.y + r.h > t.y + t.h ? r.y + r.h : t.y + t.h;
+  return zr(x0, y0, x1 - x0, y1 - y0);
+}
+
+FaceRect Animated_Face::eyeBounds(int side) const {
+  if (!hasEye(side))
+    return FaceRect{0, 0, 0, 0};
+  const eyes &e = _eyes[side];
+  const int openH = _eyes[side == LEFT ? LEFT_DEFAULT : RIGHT_DEFAULT].height;
+  return FaceRect{(int16_t)e.cX, (int16_t)(e.cY + e.height / 2 - openH / 2), (int16_t)e.width, (int16_t)openH};
+}
+
+int Animated_Face::eyeAt(int x, int y, int margin) const {
+  int best = -1, bestDist = 0x7fffffff;
+  for (int side = LEFT; side <= RIGHT; side++) {
+    if (!hasEye(side))
+      continue;
+    const FaceRect b = eyeBounds(side);
+    if (x < b.x - margin || x >= b.x + b.w + margin || y < b.y - margin || y >= b.y + b.h + margin)
+      continue;
+    const int d = abs(x - (b.x + b.w / 2));
+    if (d < bestDist) {
+      bestDist = d;
+      best = side;
+    }
+  }
+  return best;
 }
 
 FaceRect Animated_Face::mouthRect() const {
@@ -902,6 +1100,11 @@ void Animated_Face::snapEye(int side, int *o) const {
   o[3] = e.height;
   o[4] = e.radius;
   o[5] = e.color;
+  o[23] = e.color2;
+  o[24] = e.gradient;
+  o[25] = _tears;
+  o[26] = _tears ? (int)(_tearPhase * 10000) : 0;
+  o[27] = _tears ? _tearColor : 0;
   o[6] = e.blinking;
   o[7] = surprise;
   o[8] = surprisedEyePadding;
@@ -956,6 +1159,10 @@ uint8_t Animated_Face::takeDirty(FaceRect *out, uint8_t max) {
   snapMouth(mouthNow);
   const FaceRect rectNow[3] = {eyeRect(LEFT), eyeRect(RIGHT), mouthRect()};
 
+  // A new background colour shows everywhere, not only where the face is.
+  if (_snapValid && backgroundColor() != _snapBg)
+    _snapValid = false;
+
   if (!_snapValid) {
     add(full);
   } else {
@@ -977,6 +1184,7 @@ uint8_t Animated_Face::takeDirty(FaceRect *out, uint8_t max) {
   memcpy(_snapMouth, mouthNow, sizeof(_snapMouth));
   for (int i = 0; i < 3; i++)
     _snapRect[i] = rectNow[i];
+  _snapBg = backgroundColor();
   _snapValid = true;
   return n;
 }
