@@ -93,6 +93,9 @@ private:
 #ifndef INTERACTION_SADNESS_AFTER_EYE_TOUCH
 #define INTERACTION_SADNESS_AFTER_EYE_TOUCH 1  // too many eye touches: sad, crying
 #endif
+#ifndef INTERACTION_EMOTION_COLOR
+#define INTERACTION_EMOTION_COLOR 1            // eye colour follows the emotion
+#endif
 
 #if INTERACTION_EYE_TOUCH_BLINK
 #include "ex/EyeTouchBlink.h"
@@ -102,6 +105,9 @@ private:
 #endif
 #if INTERACTION_SADNESS_AFTER_EYE_TOUCH
 #include "ex/SadnessAfterEyeTouch.h"
+#endif
+#if INTERACTION_EMOTION_COLOR
+#include "ex/EmotionColor.h"
 #endif
 
 #endif

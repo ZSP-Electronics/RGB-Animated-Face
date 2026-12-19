@@ -37,6 +37,7 @@ void RGBroboFace::setEyeExpression(eEmotions emotion) {
     case Furious:
     case Disgust:
     case Sad:
+    case Worried:
       setMouthShape(MouthShape::Frown);
       break;
     default:  // Normal, Focused, Skeptic, Tired, Sleep
@@ -82,8 +83,12 @@ void RGBroboFace::setEyeExpression(eEmotions emotion) {
       set_eye_lid_position(RIGHT, TOP, 0, 0, _eyes[RIGHT].width, _eyes[RIGHT].height / 2, 0, 0);
       set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, 0, 0);
       break;
-    // case Worried:
-    //   break;
+    case Worried:  // a smaller droop than Sad, with tense (raised, rounded) lower lids
+      set_eye_lid_position(LEFT, TOP, 0, 0, 0, _eyes[LEFT].height / 3, 0, 0);
+      set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, _eyes[LEFT].height / 5, _eyes[LEFT].height / 8);
+      set_eye_lid_position(RIGHT, TOP, 0, 0, _eyes[RIGHT].width, _eyes[RIGHT].height / 3, 0, 0);
+      set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, _eyes[RIGHT].height / 5, _eyes[RIGHT].height / 8);
+      break;
     case Focused:
       set_eye_lid_position(LEFT, TOP, 0, 0, 0, 0, _eyes[LEFT].height / 3, 0);
       set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, _eyes[LEFT].height / 2, 0);

@@ -1,7 +1,7 @@
 # RGB-Animated-Face
 
 An animated robot face for RGB565 screens: two eyes with lids, an optional mouth,
-13 expressions, blinking and looking around, all with eased motion.
+14 expressions, blinking and looking around, all with eased motion.
 
 ![screenshot](assets/face_image.jpg)
 
@@ -13,7 +13,7 @@ through Arduino_GFX and is kept at the `v0.1` tag.
 
 ## Expressions
 
-`setEyeExpression()` sets one of 13 expressions (`eEmotions`); the face eases into it.
+`setEyeExpression()` sets one of 14 expressions (`eEmotions`); the face eases into it.
 
 ![eye expressions](assets/eye_expressions.png)
 
@@ -229,6 +229,7 @@ The pieces:
   #define INTERACTION_EYE_TOUCH_BLINK 1
   #define INTERACTION_ANGER_AFTER_EYE_TOUCH 1
   #define INTERACTION_SADNESS_AFTER_EYE_TOUCH 0   // e.g. leave this one out
+  #define INTERACTION_EMOTION_COLOR 1
   #include <interactions/Interactions.h>
   ```
 
@@ -243,6 +244,11 @@ The pieces:
 - **`SadnessAfterEyeTouch`** (`ex/SadnessAfterEyeTouch.h`): `SadnessAfterEyeTouch sadness(3);`
   turns Sad and cries (tears falling from the eyes) on the 3rd eye touch, for `setCryTime()`
   (4 s), then dries up and goes back. Also `setForgetTime()`, `setMargin()`.
+- **`EmotionColor`** (`ex/EmotionColor.h`): the eye colour follows the expression, fading from
+  one to the next: Angry red, Excited orange, Happy yellow, Disgust green, Sad blue, Worried
+  grey. Other expressions fade back to the eyes' own colour (whatever the sketch set,
+  gradients included), or to `setBaseColor()`. `setColor(emotion, color)` and
+  `clearColor(emotion)` change the table. It needs no inputs: `interactions.add(emotionColor);`
 
 Several can share one `SharedTouch`: each counts the presses itself, so one touch can blink
 an eye *and* count toward a tantrum.

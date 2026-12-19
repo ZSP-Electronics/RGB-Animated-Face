@@ -567,6 +567,73 @@ static void testSadnessAfterEyeTouch()
     CHECK(tearPixels() == 0);
 }
 
+// EmotionColor: the eye colour follows the expression, fading; emotions without a colour go
+// back to the face's own colour (whatever the sketch last set, gradients included).
+static void testEmotionColor()
+{
+    srand(7);
+    g_millis = 0;
+    RGBroboFace f(SCR_W, SCR_H);
+    f.begin(SCR_W, SCR_H);
+    f.setAutoblinker(false);
+    settle(f);
+    Interactions<1> list(f);
+    EmotionColor ec;
+    list.add(ec);
+    settle(f, 3);
+    CHECK(f.eyeColor(LEFT).c0 == WHITE); // Normal has no colour: left alone
+
+    auto show = [&](eEmotions e) { f.setEyeExpression(e); settle(f, 20); return f.eyeColor(LEFT).c0; };
+    CHECK(show(Angry) == RED);
+    CHECK(show(Excited) == ORANGE);
+    CHECK(show(Happy) == YELLOW);
+    CHECK(show(Disgust) == GREEN);
+    CHECK(show(Sad) == BLUE);
+    CHECK(show(Worried) == EmotionColor::WORRIED_GREY);
+    CHECK(f.eyeColor(RIGHT).c0 == EmotionColor::WORRIED_GREY);
+    CHECK(show(Normal) == WHITE); // back to the base colour
+    CHECK(show(Focused) == WHITE);
+
+    // It fades: one frame after the change, part of the way.
+    f.setColorFadeTime(400);
+    f.setEyeExpression(Angry);
+    frame(f);
+    frame(f);
+    const uint16_t mid = f.eyeColor(LEFT).c0;
+    CHECK(mid != WHITE && mid != RED && f.colorFading());
+    settle(f, 20);
+    CHECK(f.eyeColor(LEFT).c0 == RED);
+    f.setColorFadeTime(300);
+
+    // The base follows the sketch: a colour (or gradient) set while uncoloured comes back.
+    show(Normal);
+    f.setEyeColor(CYAN);
+    settle(f, 20);
+    CHECK(show(Sad) == BLUE);
+    CHECK(show(Normal) == CYAN);
+    f.setEyeColor(FaceGradient::vertical(WHITE, MAGENTA));
+    settle(f, 20);
+    CHECK(show(Happy) == YELLOW && f.eyeColor(LEFT).isSolid());
+    show(Tired);
+    CHECK(f.eyeColor(LEFT).kind == FaceGradient::Vertical && f.eyeColor(LEFT).c0 == WHITE && f.eyeColor(LEFT).c1 == MAGENTA);
+
+    // Changing the table.
+    ec.setColor(Focused, MAGENTA).clearColor(Angry);
+    CHECK(ec.hasColor(Focused) && !ec.hasColor(Angry) && ec.color(Sad) == BLUE);
+    CHECK(show(Focused) == MAGENTA);
+    CHECK(show(Angry) == WHITE); // no colour now: back to the base (the gradient)
+    CHECK(f.eyeColor(LEFT).c1 == MAGENTA);
+
+    // A fixed base colour.
+    ec.setBaseColor(GREEN);
+    CHECK(show(Normal) == GREEN);
+
+    // Worried is an expression of its own, with the frown.
+    CHECK(f.expression() == Normal);
+    f.setEyeExpression(Worried);
+    CHECK(f.expression() == Worried && f.mouthShape() == MouthShape::Frown);
+}
+
 // Colour of the pixel at the centre of the left eye, after a full render.
 static uint16_t leftEyePixel(RGBroboFace &f, std::vector<color_t> &px)
 {
@@ -707,6 +774,7 @@ int main()
     testInteractions();
     testAngerAfterEyeTouch();
     testSadnessAfterEyeTouch();
+    testEmotionColor();
     testColorFades();
     testGradientEyes();
 
