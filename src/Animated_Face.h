@@ -124,8 +124,6 @@ public:
   // render() calls canvas.clear() with the background colour first, so it can repaint just
   // the dirty areas (a clipping canvas such as ZGFX's) as well as a whole frame.
   void begin(int width, int height, bool dbug = false);
-  // Advances one frame (when one is due): runs the frame hook (the interactions), then
-  // moves the face. True if a frame ran.
   bool tick();
   void setFrameHook(FaceFrameHook *hook) { _frameHook = hook; }
   FaceFrameHook *frameHook() const { return _frameHook; }
@@ -147,17 +145,11 @@ public:
   // the defaults at start-up.
   void setEyeColor(uint16_t color);
   void setEyeColor(uint16_t l_color, uint16_t r_color);
-  // Gradient eyes: FaceGradient::vertical(top, bottom), horizontal(left, right) or
-  // radial(centre, edge), fitted to each eye. Drawn as a gradient by canvases that support
-  // it (ZgfxCanvas, ZGFX 2.1+); others fill the colour halfway between the two. Both colours
-  // fade like any colour change; a change of direction is instant.
   void setEyeColor(const FaceGradient &g);
   void setEyeColor(const FaceGradient &left, const FaceGradient &right);
-  // An eye's colour now (mid-fade included). side is LEFT or RIGHT.
   FaceGradient eyeColor(int side) const;
   void setBGColor(uint16_t color);
   void setMouthColor(uint16_t color);
-  // How long a colour change takes, in ms (default 300). 0 switches instantly.
   void setColorFadeTime(uint16_t ms) { _colorFadeMs = ms; }
   bool colorFading() const;
 
@@ -167,13 +159,10 @@ public:
 
   void setFaceHorizontalOffset(int16_t offset);
   void setFaceVerticalOffset(int16_t offset);
-
   void setCuriosity(bool active);
-  // How often an idle "look around" actually moves the eyes off-centre, in percent (default 33).
   void setCuriosityMoveChance(uint8_t percent) { _idleMoveChance = percent > 100 ? 100 : percent; }
   void setCuriosity(bool active, int interval, int variation);
   void setCuriosityOffsets(int width_change, int height_change);
-
   void setPositionDistance(unsigned int distance);
   void setPosition(cardinal_direction direction);
 

@@ -3,111 +3,74 @@
 
 // The face's interactions: a fixed-size list the face runs every frame.
 //
+//   #include <RGBRoboFace.h>
+//   #include <interactions/Interactions.h>
+//   #include <interactions/ex/EyeTouchBlink.h>   // each interaction you want, included yourself
+//   #include <interactions/ex/EmotionColor.h>
+//
 //   RGBroboFace face;
-//   Interactions<4> interactions(face);   // room for 4
-//   SharedTouch touch;                     // values the sketch shares (SharedValue.h)
-//   EyeTouchBlink eyeTouch;
+//   Interactions<2> interactions(face);   // room for 2
+//   FaceTouch touch;
+//   EyeTouchBlink eyeTouch;               // one object for each interaction
+//   EmotionColor emotionColor;
 //
 //   void setup() {
 //     interactions.add(eyeTouch).attach(&touch);
+//     interactions.add(emotionColor);
 //   }
 //   void loop() {
-//     if (panelTouched) touch.press(x, y); else touch.release();   // any task or ISR
-//     face.tick();                                                 // runs the interactions
+//     if (panelTouched) touch.press(x, y); else touch.release();
+//     face.tick();                       // runs the interactions, then animates
 //   }
 //
 // Each frame, before the face moves, tick() runs `if (check()) perform();` for every enabled
-// interaction, in the order they were added (one added while a frame runs may take the
-// place of one removed during it). add(), remove() and clear() may be called at
-// any time from any task (not from an interrupt): they wait for a running frame to finish,
-// so once remove() returns the interaction is no longer used and may be destroyed.
-// Interactions of your own work the same way: derive from InteractionBase (see there).
+// interaction, in the order they were added. Interactions are added once and stay; switch
+// one off with isEnabled(false). They must live as long as the list (make them globals, like
+// the list). Nothing is locked: call add() from the task that calls face.tick().
 
 #include "InteractionBase.h"
-#include "FaceLock.h"
 
-class InteractionList : public FaceFrameHook {
+template <uint8_t N>
+class Interactions : public FaceFrameHook {
+  static_assert(N > 0, "Interactions<N> needs room for at least one");
+
 public:
-  ~InteractionList();
-  InteractionList(const InteractionList &) = delete;
-  InteractionList &operator=(const InteractionList &) = delete;
+  explicit Interactions(RGBroboFace &face) : _face(face) { _face.setFrameHook(this); }
+  ~Interactions() {
+    if (_face.frameHook() == this) _face.setFrameHook(nullptr);
+  }
+  Interactions(const Interactions &) = delete;
+  Interactions &operator=(const Interactions &) = delete;
 
   // Adds i and returns it, so its attach() can follow: add(x).attach(&value).
   // When the list is full, or i is already in a list, i is not added: check i.added().
   template <class T>
   T &add(T &i) {
-    addItem(i);
+    InteractionBase &b = i;
+    if (!b._added && _count < N) {
+      b._added = true;
+      b._face = &_face;
+      _items[_count++] = &b;
+    }
     return i;
   }
-  bool remove(InteractionBase &i);  // false if i was not in this list
-  void clear();
 
-  int count() const;
-  int capacity() const { return _cap; }
-  bool contains(const InteractionBase &i) const;
-
-protected:
-  InteractionList(RGBroboFace &face, InteractionBase **slots, uint8_t capacity);
+  int count() const { return _count; }
+  int capacity() const { return N; }
 
 private:
-  bool addItem(InteractionBase &i);
-  void onFrame(unsigned long now) override;  // called by face.tick()
-  void compact();
+  void onFrame(unsigned long now) override {  // called by face.tick()
+    for (uint8_t k = 0; k < _count; k++) {
+      InteractionBase *it = _items[k];
+      if (!it->_enabled) continue;
+      it->_now = now;
+      if (it->check()) it->perform();
+    }
+  }
 
   RGBroboFace &_face;
-  InteractionBase **_slots;
-  uint8_t _cap;
+  InteractionBase *_items[N];
   uint8_t _count = 0;
-  bool _running = false;  // inside onFrame(): removals leave holes, closed afterwards
-  bool _holes = false;
-  mutable FaceMutex _mutex;
 };
-
-// The list, with room for N interactions (no heap).
-template <uint8_t N>
-class Interactions : public InteractionList {
-  static_assert(N > 0, "Interactions<N> needs room for at least one");
-
-public:
-  explicit Interactions(RGBroboFace &face) : InteractionList(face, _storage, N) {}
-
-private:
-  InteractionBase *_storage[N];
-};
-
-//*********************************************************************************************
-//  EXAMPLE INTERACTIONS (ex/)
-//*********************************************************************************************
-// Included here so a sketch does not have to. Each header only declares its class: nothing
-// is created or added until the sketch makes one and add()s it.
-//
-// 1 includes an example, 0 leaves it out. Change it here, or override it without editing the
-// library: #define it before including Interactions.h in the sketch, or pass it as a build
-// flag (PlatformIO: build_flags = -D INTERACTION_SADNESS_AFTER_EYE_TOUCH=0).
-#ifndef INTERACTION_EYE_TOUCH_BLINK
-#define INTERACTION_EYE_TOUCH_BLINK 1          // touch an eye and it blinks
-#endif
-#ifndef INTERACTION_ANGER_AFTER_EYE_TOUCH
-#define INTERACTION_ANGER_AFTER_EYE_TOUCH 1    // too many eye touches: angry, shaking
-#endif
-#ifndef INTERACTION_SADNESS_AFTER_EYE_TOUCH
-#define INTERACTION_SADNESS_AFTER_EYE_TOUCH 1  // too many eye touches: sad, crying
-#endif
-#ifndef INTERACTION_EMOTION_COLOR
-#define INTERACTION_EMOTION_COLOR 1            // eye colour follows the emotion
-#endif
-
-#if INTERACTION_EYE_TOUCH_BLINK
-#include "ex/EyeTouchBlink.h"
-#endif
-#if INTERACTION_ANGER_AFTER_EYE_TOUCH
-#include "ex/AngerAfterEyeTouch.h"
-#endif
-#if INTERACTION_SADNESS_AFTER_EYE_TOUCH
-#include "ex/SadnessAfterEyeTouch.h"
-#endif
-#if INTERACTION_EMOTION_COLOR
-#include "ex/EmotionColor.h"
-#endif
 
 #endif

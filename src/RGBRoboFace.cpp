@@ -40,7 +40,7 @@ void RGBroboFace::setEyeExpression(eEmotions emotion) {
     case Worried:
       setMouthShape(MouthShape::Frown);
       break;
-    default:  // Normal, Focused, Skeptic, Tired, Sleep
+    default:  // Normal, Focused, Skeptic, Confused, Tired, Sleep
       setMouthShape(MouthShape::Neutral);
       break;
   }
@@ -88,6 +88,12 @@ void RGBroboFace::setEyeExpression(eEmotions emotion) {
       set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, _eyes[LEFT].height / 5, _eyes[LEFT].height / 8);
       set_eye_lid_position(RIGHT, TOP, 0, 0, _eyes[RIGHT].width, _eyes[RIGHT].height / 3, 0, 0);
       set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, _eyes[RIGHT].height / 5, _eyes[RIGHT].height / 8);
+      break;
+    case Confused:  // lopsided: the left eye squints, the right is wide with a tilted lid
+      set_eye_lid_position(LEFT, TOP, 0, 0, 0, 0, _eyes[LEFT].height / 3, 0);
+      set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, _eyes[LEFT].height / 4, 0);
+      set_eye_lid_position(RIGHT, TOP, 0, 0, _eyes[RIGHT].width, _eyes[RIGHT].height / 4, 0, 0);
+      set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, 0, 0);
       break;
     case Focused:
       set_eye_lid_position(LEFT, TOP, 0, 0, 0, 0, _eyes[LEFT].height / 3, 0);

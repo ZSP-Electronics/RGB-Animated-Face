@@ -1,9 +1,10 @@
 #ifndef EYE_TOUCH_BLINK_H
 #define EYE_TOUCH_BLINK_H
 
-// Touch an eye and it blinks. An example interaction: Interactions.h includes it.
+// Touch an eye and it blinks. An example interaction:
+// #include <interactions/ex/EyeTouchBlink.h> in the sketch.
 //
-//   SharedTouch touch;
+//   FaceTouch touch;
 //   EyeTouchBlink eyeTouch;
 //   interactions.add(eyeTouch).attach(&touch);
 //
@@ -14,9 +15,9 @@
 
 class EyeTouchBlink : public InteractionBase {
 public:
-  EyeTouchBlink &attach(const SharedTouch *touch) {
+  EyeTouchBlink &attach(const FaceTouch *touch) {
     _touch = touch;
-    _seen = touch ? touch->get().presses : 0;  // presses before this are not ours
+    _seen = touch ? touch->presses : 0;  // presses before this are not ours
     return *this;
   }
 
@@ -37,7 +38,7 @@ public:
 protected:
   bool check() override {
     if (!_touch) return false;
-    const TouchState t = _touch->get();  // one locked copy: x, y and presses agree
+    const FaceTouch &t = *_touch;
     if (t.presses == _seen) return false;
     _seen = t.presses;
     _hit = face().eyeAt(t.x, t.y, _margin);
@@ -50,7 +51,7 @@ protected:
   }
 
 private:
-  const SharedTouch *_touch = nullptr;
+  const FaceTouch *_touch = nullptr;
   uint16_t _seen = 0;
   int _hit = -1;
   int _eye = -1;

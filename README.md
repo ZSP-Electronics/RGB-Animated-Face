@@ -1,7 +1,7 @@
 # RGB-Animated-Face
 
 An animated robot face for RGB565 screens: two eyes with lids, an optional mouth,
-14 expressions, blinking and looking around, all with eased motion.
+15 expressions, blinking and looking around, all with eased motion.
 
 ![screenshot](assets/face_image.jpg)
 
@@ -13,13 +13,13 @@ through Arduino_GFX and is kept at the `v0.1` tag.
 
 ## Expressions
 
-`setEyeExpression()` sets one of 14 expressions (`eEmotions`); the face eases into it.
+`setEyeExpression()` sets one of 15 expressions (`eEmotions`); the face eases into it.
 
 ![eye expressions](assets/eye_expressions.png)
 
 With `addMouth(true)`, each expression also sets a mouth (`MouthShape`): Smile for Happy and
-Excited, Surprised for Surprised, Frown for Annoyed, Angry, Furious, Disgust and Sad, and
-Neutral for the rest. Call `setMouthShape()` after `setEyeExpression()` to pick a different
+Excited, Surprised for Surprised, Frown for Annoyed, Angry, Furious, Disgust, Sad and
+Worried, and Neutral for the rest. Call `setMouthShape()` after `setEyeExpression()` to pick a different
 one. The Neutral mouth also opens with `setMouthOpen(0..255)` (for example from an audio
 level while speaking), shown in the last four panels.
 
@@ -80,7 +80,7 @@ lib_deps =
 | `src/Animated_Face.h/.cpp` | Base class. Builds the face (eyes, eyelids, optional mouth), its colours and position, and animates it: eased motion, blinking (auto-blinker), looking around (curiosity), and rendering through a `FaceCanvas` with dirty rectangles. Runs the interactions once per frame from `tick()`. Knows nothing about emotions, input or graphics libraries. |
 | `src/RGBRoboFace.h/.cpp` | `RGBroboFace`, derived from `Animated_Face`. Defines the emotions (`eEmotions`) and the eyelid shapes for each one (`setEyeExpression()`), plus the optional TFT_eSPI sprite target. This is the class a sketch uses. |
 | `src/canvas/` | `FaceCanvas`, the interface the face draws through, and header-only adapters for real targets; see [Drawing](#drawing). |
-| `src/interactions/` | Optional behaviours the face runs every frame: an `if` and an action each, fed by lock-protected values from the sketch; see [Interactions](#interactions). |
+| `src/interactions/` | Optional behaviours the face runs every frame: an `if` and an action each, fed by pointers to the sketch's values; see [Interactions](#interactions). |
 
 ## Drawing
 
@@ -126,8 +126,11 @@ spr.pushSprite(0, 0);
 
 **ZGFX** (2.1 or later) with `ZgfxCanvas`. It honours the `zgfx::Canvas` clip, so a `zgfx::Screen` can
 repaint only the dirty areas; `toZgfx()` converts a `FaceRect` for `invalidate()`. To put the
-face on a `zgfx::Screen`, wrap it in a small `zgfx::Widget` (`test/face_host_test.cpp` has a
-20-line one).
+face on a `zgfx::Screen`, wrap it in a small `zgfx::Widget`. `examples/ZGFX_Screen` is a complete
+sketch: the face as a widget (`FaceWidget.h`) with gradient eyes, a label and two buttons on a
+`zgfx::Screen`, drawn into a PSRAM frame buffer and copied to the panel with TFT_eSPI, only the
+areas that changed. ZGFX isn't a dependency of this library, so install it alongside for that
+sketch.
 
 **Another target**: derive from `FaceCanvas` and implement `clear`, `fillRoundRect` and
 `drawLine` (RGB565 colours). `fillPolygon`, used for the eyelids, has a built-in scanline
@@ -139,34 +142,51 @@ over only valid shapes, with the corner radius already clamped.
 
 An interaction is an `if` and an action that the face checks every frame: "if an eye was
 touched, blink it". Interactions are optional and kept out of the face classes, so each
-robot picks its own. The library ships some (`EyeTouchBlink` so far), and a sketch can add
+robot picks its own. The library ships some in `src/interactions/ex/`, and a sketch can add
 its own the same way.
+
+A sketch sets up three things: the list (`Interactions<N>`, with room for N), an `#include`
+for each interaction it wants, and an object for each. Three example
+sketches show them in use, each driven by real hardware or, without it, from the Serial
+Monitor:
+
+- `examples/FaceInteractions`: the eye-touch ones, `EmotionColor`, `DizzyAfterShaking`, and one
+  written in the sketch (`SleepWhenIdle.h`).
+- `examples/TouchAndTimeInteractions`: `PetToSleep`, `HappyOnGentleTap`, `LookAtFinger`,
+  `TickleToLaugh`, `Boredom`, `NightMode` and `MoodDrift`.
+- `examples/SensorInteractions`: the IMU, sound, light, distance and battery ones, with
+  pretend sensors to replace with your own.
 
 ```cpp
 #include <RGBRoboFace.h>
 #include <interactions/Interactions.h>
+#include <interactions/ex/EyeTouchBlink.h>   // each interaction you want
+#include <interactions/ex/EmotionColor.h>
 
 RGBroboFace face;
-Interactions<4> interactions(face);   // room for 4, fixed here (no heap)
+Interactions<2> interactions(face);   // room for 2, fixed here (no heap)
 
-SharedTouch touch;                     // values the sketch shares with the interactions
-EyeTouchBlink eyeTouch;
+FaceTouch touch;                       // the sketch's values, attached by pointer
+EyeTouchBlink eyeTouch;                // one object for each interaction
+EmotionColor emotionColor;
 
 void setup() {
   // ... face.begin(...) ...
   interactions.add(eyeTouch).attach(&touch);   // add, then attach its inputs
+  interactions.add(emotionColor);              // this one needs no inputs
 }
 
 void loop() {
-  // from this task, another task, or an interrupt (coordinates relative to the face):
+  // coordinates relative to the face:
   if (panelTouched) touch.press(x, y); else touch.release();
   face.tick();                                 // runs the interactions, then animates
 }
 ```
 
 Each frame, before the face moves, `tick()` runs `if (check()) perform();` for every enabled
-interaction, in the order they were added. While running, `add()`, `remove()` and `clear()`
-change the set; `add()` does nothing when the list is full (check `added()`).
+interaction, in the order they were added. Interactions are added once, in `setup()`, and
+stay: there is no remove, switch one off instead. `add()` does nothing when the list is full
+(check `added()`). Make the interactions globals, like the list, so they outlive it.
 
 **Switching one off** is one line, and its logic stays in place:
 
@@ -177,80 +197,122 @@ interactions.add(eyeTouch).attach(&touch).isEnabled(false);   // set up, but sta
 ```
 
 A disabled interaction stays in the list (keeping its place and its inputs) but is not
-checked. `isEnabled(bool)` is safe from any task or interrupt; `isEnabled()` with no
-argument says whether it is on.
+checked. `isEnabled()` with no argument says whether it is on.
 
-**Safe with an RTOS.** An interaction's inputs are `SharedValue<T>`s, never plain pointers, and
-every `set()`/`get()` holds a lock, so the face never reads half of an update (an x from one
-touch and a y from the next). On ESP32 that lock is a FreeRTOS spinlock, safe across both cores
-and from interrupts. The list itself is guarded by a FreeRTOS mutex: a task that adds or
-removes an interaction waits for a running frame to finish, so once `remove()` returns, the
-interaction can be destroyed. `isEnabled(bool)` is atomic. (On boards without an RTOS the lock
-turns interrupts off briefly and the list needs none.) The face itself is not locked: call
-`tick()`, `render()` and the setters from one task, and let interactions change the face from
-`perform()`, which runs in that task.
+**Inputs are plain pointers.** `attach()` takes pointers to the sketch's own variables, and
+the interaction reads them each frame. Nothing is locked, so write those values, and call
+`add()`, from the task that calls `face.tick()`. If another task or an interrupt
+writes them, guard them yourself (or copy them across in `loop()` before `tick()`).
 
-`SharedTouch` counts presses, so a tap that lands and lifts between two frames still counts.
+`FaceTouch` (`x`, `y`, `pressed`, plus `press()`/`release()`) counts presses, so a tap that
+lands and lifts between two frames still counts.
 
-**Writing an interaction**: derive from `InteractionBase`, give it an `attach()` taking the
-`SharedValue`s it needs, and override `check()` and `perform()`. `face()` is the whole public
-face (expressions, colours, mouth, `blinkEyes()`, `eyeAt()`, `eyeBounds()`, `expression()`), and
-`now()` is the frame's time. Put it in the sketch folder, or in `src/interactions/ex/` (and
-include it from `Interactions.h`) to ship it with the library as an example.
+`FaceIMU` holds an IMU reading: `update(ax, ay, az, gx, gy, gz)` with each sample
+(acceleration in g, rotation in degrees per second; x to the face's right, y up, z out of the
+screen). `accel()` and `rotation()` give the totals, and `samples` counts the updates so an
+interaction can tell a new reading from an old one. If your IMU library works out the
+orientation, pass it on too: `setOrientation(roll, pitch, yaw)` (degrees; yaw is relative to
+where the IMU started) and `setHeading(deg)` (compass bearing from a magnetometer, kept in
+0..360). Those are the `roll`, `pitch`, `yaw` and `heading` fields.
 
 ```cpp
-class WakeOnVoice : public InteractionBase {
+FaceIMU imu;
+// loop(), from your IMU library, before face.tick():
+//   imu.update(ax, ay, az, gx, gy, gz);
+//   imu.setOrientation(roll, pitch, yaw);   imu.setHeading(heading);   // if it has them
+// an interaction: attach(const FaceIMU *imu), then e.g. if (_imu->accel() > 2.5f) ...
+```
+
+**Writing an interaction**: derive from `InteractionBase`, give it an `attach()` taking
+pointers to the values it needs, and override `check()` and `perform()`. `face()` is the whole public
+face (expressions, colours, mouth, `blinkEyes()`, `eyeAt()`, `eyeBounds()`, `expression()`), and
+`now()` is the frame's time. Put it in the sketch folder, or in `src/interactions/ex/` to ship
+it with the library as an example.
+
+```cpp
+class HappyWhenWarm : public InteractionBase {
 public:
-  WakeOnVoice &attach(const SharedValue<int> *level) { _level = level; return *this; }
+  HappyWhenWarm &attach(const int *tempC) { _temp = tempC; return *this; }
 protected:
-  bool check() override { return _level && _level->get() > 600 && face().expression() == Sleep; }
+  bool check() override { return _temp && *_temp > 25 && face().expression() != Happy; }
   void perform() override { face().setEyeExpression(Happy); }
 private:
-  const SharedValue<int> *_level = nullptr;
+  const int *_temp = nullptr;
 };
 
-SharedValue<int> micLevel;   // micLevel.set(level) from the audio task
-WakeOnVoice wake;
-// setup(): interactions.add(wake).attach(&micLevel);
+int temperature;   // updated by the sketch before face.tick()
+HappyWhenWarm warm;
+// setup(): interactions.add(warm).attach(&temperature);
 ```
 
 The pieces:
 
 - **`Interactions<N>`** (`Interactions.h`): the list, with room for N. It registers itself with
   the face, which runs it from `tick()`.
-- **`InteractionBase`** (`InteractionBase.h`): the base class.
-- **`SharedValue<T>`, `SharedTouch`** (`SharedValue.h`): the lock-protected values.
-- **`FaceLock.h`**: the locks for each platform (ESP32, other Arduino, PC).
-- **`ex/`**: the example interactions. `Interactions.h` includes them, so a sketch only
-  includes `Interactions.h`; they are only class declarations, and none is created or added
-  until the sketch does it. Each has a switch, 1 (included, the default) or 0 (left out):
+- **`InteractionBase`**, **`FaceTouch`**, **`FaceIMU`** (`InteractionBase.h`): the base class
+  and the touch and IMU inputs.
+- **`ex/`**: the example interactions, one header each. Nothing includes them: a sketch
+  includes the ones it uses (`#include <interactions/ex/EyeTouchBlink.h>`), creates an object
+  and adds it. Each header's comment shows how, and every time and threshold has a setter
+  (defaults in brackets below).
 
-  ```cpp
-  #define INTERACTION_EYE_TOUCH_BLINK 1
-  #define INTERACTION_ANGER_AFTER_EYE_TOUCH 1
-  #define INTERACTION_SADNESS_AFTER_EYE_TOUCH 0   // e.g. leave this one out
-  #define INTERACTION_EMOTION_COLOR 1
-  #include <interactions/Interactions.h>
-  ```
+Interactions that show an expression for a while go back to the expression the face had
+afterwards, unless something else changed it in the meantime.
 
-  Set them in `Interactions.h`, before the include in the sketch, or as build flags
-  (PlatformIO: `build_flags = -D INTERACTION_SADNESS_AFTER_EYE_TOUCH=0`).
-- **`EyeTouchBlink`** (`ex/EyeTouchBlink.h`): a new press on an eye (within `setMargin()` px, 20 by
-  default) blinks it, or both eyes with `setBlinkBoth(true)`.
-- **`AngerAfterEyeTouch`** (`ex/AngerAfterEyeTouch.h`): `AngerAfterEyeTouch anger(5);` gets
-  Angry and shakes on the 5th eye touch, stays angry for `setAngryTime()` (3 s), then goes back
-  to the expression it had. Also `setShake(ms, px)`, `setForgetTime()` (the count starts over
-  after 10 s without an eye touch), `setMargin()`.
-- **`SadnessAfterEyeTouch`** (`ex/SadnessAfterEyeTouch.h`): `SadnessAfterEyeTouch sadness(3);`
-  turns Sad and cries (tears falling from the eyes) on the 3rd eye touch, for `setCryTime()`
-  (4 s), then dries up and goes back. Also `setForgetTime()`, `setMargin()`.
-- **`EmotionColor`** (`ex/EmotionColor.h`): the eye colour follows the expression, fading from
-  one to the next: Angry red, Excited orange, Happy yellow, Disgust green, Sad blue, Worried
-  grey. Other expressions fade back to the eyes' own colour (whatever the sketch set,
-  gradients included), or to `setBaseColor()`. `setColor(emotion, color)` and
-  `clearColor(emotion)` change the table. It needs no inputs: `interactions.add(emotionColor);`
+**Touch** (`attach(&touch)`, a `FaceTouch`)
 
-Several can share one `SharedTouch`: each counts the presses itself, so one touch can blink
+| Interaction | What it does |
+|---|---|
+| `EyeTouchBlink` | Touching an eye blinks it (`setBlinkBoth(true)`: both). Touches within `setMargin()` (20 px) of an eye count. |
+| `AngerAfterEyeTouch` | On the 3rd eye touch (`setTouches()`) it turns Angry and shakes, for `setAngryTime()` (3 s). The count starts over after `setForgetTime()` (10 s) without one. Also `setShake(ms, px)`, `setMargin()`. |
+| `SadnessAfterEyeTouch` | On the 3rd eye touch (`setTouches()`) it turns Sad and cries, for `setCryTime()` (4 s). Also `setForgetTime()`, `setMargin()`. |
+| `PetToSleep` | 3 slow strokes (`setStrokes()`) make it Tired, then it falls asleep after `setDrowseTime()` (3 s). A stroke moves at least `setStrokeLength()` (60 px) over at least `setMinStrokeTime()` (250 ms). |
+| `HappyOnGentleTap` | A tap anywhere but the eyes makes it Happy for `setHappyTime()` (2 s); another tap extends it. |
+| `LookAtFinger` | While touched, the eyes look towards the finger, and straight ahead when it lifts. `setDeadZone()` (20 px) around the eyes counts as ahead. |
+| `TickleToLaugh` | 4 taps (`setTaps()`) within `setWindow()` (1.5 s) make it Excited with a giggle (a small shake) for `setLaughTime()` (2 s). |
+
+**Motion** (`attach(&imu)`, a `FaceIMU`)
+
+| Interaction | What it does |
+|---|---|
+| `DizzyAfterShaking` | After `setShakeTime()` (1 s) of continuous shaking it wobbles and turns Confused for `setConfusedTime()` (3 s). Shaking is more than `setAccelThreshold()` (0.8 g) away from 1 g, or a spin faster than `setRotationThreshold()` (250 °/s); pauses shorter than `setGapTime()` (300 ms) don't break it up. |
+| `SurprisedWhenPickedUp` | A jolt over `setJolt()` (0.35 g) after resting still for `setRestTime()` (1 s) makes it Surprised for `setSurprisedTime()` (1.5 s). |
+| `WorriedWhenTilted` | Tilted more than `setAngle()` (30°) of roll or pitch, it turns Worried and looks towards the low side; level again, it relaxes. Needs `imu.setOrientation()`. |
+| `ScaredWhenFalling` | In free fall (below `setFallG()`, 0.3 g, for `setFallTime()`, 50 ms) it turns Surprised and shakes hard for `setScaredTime()` (2 s). |
+| `SleepWhenFaceDown` | Screen down (az below `setThreshold()`, -0.7 g) for `setFaceDownTime()` (3 s), it sleeps; turned over, it wakes. |
+| `LookWhereTurning` | Turning faster than `setRate()` (60 °/s, about the y axis), it looks that way until `setHoldTime()` (600 ms) after the turn. `setReverse(true)` if it looks the wrong way. |
+
+**Sound** (`attach(&level)`, an `int` the sketch updates)
+
+| Interaction | What it does |
+|---|---|
+| `TalkingMouth` | The mouth opens with the level, mapped from `setRange(quiet, loud)` (0..255). Needs `addMouth(true)`; only the Neutral mouth opens. |
+| `StartledByLoudNoise` | A level more than `setJump()` (120) above its recent average, and at least `setMinLevel()` (100), makes it blink and turn Surprised for `setStartledTime()` (1.5 s). |
+| `WakeOnVoice` | While asleep, a level above `setThreshold()` (150) wakes it to `setWakeExpression()` (Normal). |
+
+**Other sensors** (`attach(&value)`, an `int` the sketch updates)
+
+| Interaction | What it does |
+|---|---|
+| `SquintInBrightLight` | A light reading above `setBright()` (800) squints it (Focused); below `setDark()` (100) it gets Tired. A new level must last `setSettleTime()` (500 ms). |
+| `NoticeSomeoneClose` | A distance below `setNear()` (300) shows `setNearExpression()` (Happy). Beyond `setFar()` (500) it looks left, right, then ahead for them. Readings of 0 or less are ignored. |
+| `LowBatteryTired` | A battery percentage below `setLow()` (20) makes it Tired with dim eyes (`setLowColor()`, dark red); above `setLow()` + 5 it recovers, colours included. |
+| `NightMode` | With the hour (0..23), from `setNight(start, end)` (22 to 7) it sleeps with dimmed eyes (`setNightColor()`), and wakes in the morning. |
+
+**Time** (no inputs)
+
+| Interaction | What it does |
+|---|---|
+| `EmotionColor` | The eye colour follows the expression, fading: Angry red, Excited orange, Happy yellow, Disgust green, Sad blue, Worried grey; others fade back to the eyes' own colour or `setBaseColor()`. `setColor()` / `clearColor()` change the table. |
+| `Boredom` | No change of expression for `setBoredTime()` (3 min) makes it Skeptic, then Tired after `setTiredTime()` (2 min). Optionally `attach(&touch)`: a touch cheers it up. |
+| `MoodDrift` | Every `setInterval(min, max)` (20..40 s), if showing `setHome()` (Normal), it drifts into a random mood (`setMoods()`; Happy, Focused, Skeptic, Excited) for `setMoodTime()` (3..6 s). |
+
+Some pull in different directions, for example `LookAtFinger` and the face's own curiosity
+both move the eyes, and `EmotionColor`, `LowBatteryTired` and `NightMode` all set eye
+colours. Pick the ones that suit the robot; when two act on the same frame, the one added
+later wins.
+
+Several can share one `FaceTouch`: each counts the presses itself, so one touch can blink
 an eye *and* count toward a tantrum.
 
 ## Tests
@@ -259,17 +321,8 @@ Host tests, no board needed. The tests use ZGFX as a reference renderer (the lib
 not), so check it out next to this repo:
 
 ```
-g++ -std=c++17 -Wall -fsanitize=address,undefined -I test/stub -I src -I ../ZGFX/src test/face_host_test.cpp src/*.cpp src/canvas/*.cpp src/interactions/*.cpp $(find ../ZGFX/src -name '*.cpp') -o face_test && ./face_test
+g++ -std=c++17 -Wall -fsanitize=address,undefined -I test/stub -I src -I ../ZGFX/src test/face_host_test.cpp src/*.cpp src/canvas/*.cpp $(find ../ZGFX/src -name '*.cpp') -o face_test && ./face_test
 ```
-
-The interactions under several threads (standing in for RTOS tasks), with ThreadSanitizer:
-
-```
-g++ -std=c++17 -g -O1 -fsanitize=thread -I test/stub -I src -I ../ZGFX/src test/interaction_thread_test.cpp src/*.cpp src/canvas/*.cpp src/interactions/*.cpp $(find ../ZGFX/src -name '*.cpp') -o thread_test -pthread && ./thread_test
-```
-
-(On newer Linux kernels ThreadSanitizer may need address randomisation off: run it with
-`setarch $(uname -m) -R ./thread_test`.)
 
 ## License
 

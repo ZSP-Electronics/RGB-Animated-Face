@@ -1,13 +1,15 @@
 #ifndef SADNESS_AFTER_EYE_TOUCH_H
 #define SADNESS_AFTER_EYE_TOUCH_H
 
-// Poke the eyes too often and the robot cries: after `touches` presses on an eye it turns
+// Poke the eyes too often and the robot cries: after 3 presses on an eye (setTouches()) it turns
 // Sad with tears falling, cries for a while, then dries up and goes back to the expression
-// it had. An example interaction: Interactions.h includes it.
+// it had. An example interaction:
+// #include <interactions/ex/SadnessAfterEyeTouch.h> in the sketch.
 //
-//   SharedTouch touch;
-//   SadnessAfterEyeTouch sadness(3);             // cries on the 3rd eye touch
+//   FaceTouch touch;
+//   SadnessAfterEyeTouch sadness;                // cries on the 3rd eye touch
 //   interactions.add(sadness).attach(&touch);
+//   sadness.setTouches(10);                      // or on the 10th
 //
 // Touches only count while it is not crying, and the count starts over after
 // setForgetTime() with no eye touch.
@@ -16,11 +18,9 @@
 
 class SadnessAfterEyeTouch : public InteractionBase {
 public:
-  explicit SadnessAfterEyeTouch(uint8_t touches = 3) { setTouches(touches); }
-
-  SadnessAfterEyeTouch &attach(const SharedTouch *touch) {
+  SadnessAfterEyeTouch &attach(const FaceTouch *touch) {
     _touch = touch;
-    _seen = touch ? touch->get().presses : 0;  // presses before this are not ours
+    _seen = touch ? touch->presses : 0;  // presses before this are not ours
     return *this;
   }
 
@@ -45,6 +45,7 @@ public:
     return *this;
   }
 
+  uint8_t touches() const { return _touches; }  // eye touches it takes (setTouches())
   uint8_t count() const { return _count; }  // eye touches so far
   bool crying() const { return _crying; }
 
@@ -73,7 +74,7 @@ protected:
 private:
   void countTouches() {
     if (!_touch) return;
-    const TouchState t = _touch->get();
+    const FaceTouch &t = *_touch;
     if (t.presses == _seen) return;
     _seen = t.presses;
     if (_crying || face().eyeAt(t.x, t.y, _margin) < 0) return;
@@ -82,7 +83,7 @@ private:
     if (_count < 255) _count++;
   }
 
-  const SharedTouch *_touch = nullptr;
+  const FaceTouch *_touch = nullptr;
   uint16_t _seen = 0;
   uint8_t _touches = 3;
   uint8_t _count = 0;

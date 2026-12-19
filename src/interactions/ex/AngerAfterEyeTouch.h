@@ -1,30 +1,30 @@
 #ifndef ANGER_AFTER_EYE_TOUCH_H
 #define ANGER_AFTER_EYE_TOUCH_H
 
-// Poke the eyes too often and the robot gets mad: after `touches` presses on an eye it turns
+// Poke the eyes too often and the robot gets mad: after 3 presses on an eye (setTouches()) it turns
 // Angry and shakes, stays angry for a while, then goes back to the expression it had.
-// An example interaction: Interactions.h includes it.
+// An example interaction:
+// #include <interactions/ex/AngerAfterEyeTouch.h> in the sketch.
 //
-//   SharedTouch touch;
-//   AngerAfterEyeTouch anger(5);                 // mad on the 5th eye touch
+//   FaceTouch touch;
+//   AngerAfterEyeTouch anger;                    // mad on the 3rd eye touch
 //   interactions.add(anger).attach(&touch);
+//   anger.setTouches(5);                         // or on the 5th
 //
 // Touches only count while it is calm, and the count starts over after setForgetTime() with
-// no eye touch, so it takes a run of pokes, not 5 touches spread over a day.
+// no eye touch, so it takes a run of pokes, not 3 touches spread over a day.
 
 #include "../InteractionBase.h"
 
 class AngerAfterEyeTouch : public InteractionBase {
 public:
-  explicit AngerAfterEyeTouch(uint8_t touches = 5) { setTouches(touches); }
-
-  AngerAfterEyeTouch &attach(const SharedTouch *touch) {
+  AngerAfterEyeTouch &attach(const FaceTouch *touch) {
     _touch = touch;
-    _seen = touch ? touch->get().presses : 0;  // presses before this are not ours
+    _seen = touch ? touch->presses : 0;  // presses before this are not ours
     return *this;
   }
 
-  // Eye touches it takes to get angry (at least 1; default 5).
+  // Eye touches it takes to get angry (at least 1; default 3).
   AngerAfterEyeTouch &setTouches(uint8_t n) {
     _touches = n ? n : 1;
     return *this;
@@ -51,6 +51,7 @@ public:
     return *this;
   }
 
+  uint8_t touches() const { return _touches; }  // eye touches it takes (setTouches())
   uint8_t count() const { return _count; }  // eye touches so far
   bool angry() const { return _angry; }
 
@@ -78,7 +79,7 @@ protected:
 private:
   void countTouches() {
     if (!_touch) return;
-    const TouchState t = _touch->get();
+    const FaceTouch &t = *_touch;
     if (t.presses == _seen) return;
     _seen = t.presses;
     if (_angry || face().eyeAt(t.x, t.y, _margin) < 0) return;
@@ -87,9 +88,9 @@ private:
     if (_count < 255) _count++;
   }
 
-  const SharedTouch *_touch = nullptr;
+  const FaceTouch *_touch = nullptr;
   uint16_t _seen = 0;
-  uint8_t _touches = 5;
+  uint8_t _touches = 3;
   uint8_t _count = 0;
   unsigned long _last = 0;
   uint32_t _forgetMs = 10000;

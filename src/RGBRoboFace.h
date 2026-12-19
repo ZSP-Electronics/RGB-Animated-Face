@@ -43,6 +43,7 @@ enum eEmotions {
   Disgust,
   Sad,
   Worried,
+  Confused,
   Tired,
   Sleep,
   // Scared,

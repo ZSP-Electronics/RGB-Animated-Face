@@ -3,7 +3,7 @@
 
 // The eyes take a colour from the current emotion, fading from one to the next whenever the
 // expression changes (over Animated_Face::setColorFadeTime()). An example interaction:
-// Interactions.h includes it.
+// #include <interactions/ex/EmotionColor.h> in the sketch.
 //
 //   EmotionColor emotionColor;
 //   interactions.add(emotionColor);             // no inputs: it watches face().expression()

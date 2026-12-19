@@ -1,8 +1,7 @@
 // Host-side test for the face: drawn through ZGFX (ZgfxCanvas), through a TFT_eSPI sprite
-// (GfxCanvas), and the interactions (single task: interaction_thread_test.cpp
-// covers several). ZGFX is only a test dependency: the library has none.
+// (GfxCanvas), and the interactions. ZGFX is only a test dependency: the library has none.
 // No framework, no firmware. From the library root, with ZGFX checked out next to it:
-//   g++ -std=c++17 -Wall -fsanitize=address,undefined -I test/stub -I src -I ../ZGFX/src test/face_host_test.cpp src/*.cpp src/canvas/*.cpp src/interactions/*.cpp $(find ../ZGFX/src -name '*.cpp') -o face_test && ./face_test
+//   g++ -std=c++17 -Wall -fsanitize=address,undefined -I test/stub -I src -I ../ZGFX/src test/face_host_test.cpp src/*.cpp src/canvas/*.cpp $(find ../ZGFX/src -name '*.cpp') -o face_test && ./face_test
 //
 // Not part of the PlatformIO build (only src/ is).
 //
@@ -13,6 +12,29 @@
 #include "RGBRoboFace.h"
 #include "canvas/ZgfxCanvas.h"
 #include "interactions/Interactions.h"
+#include "interactions/ex/EyeTouchBlink.h"
+#include "interactions/ex/AngerAfterEyeTouch.h"
+#include "interactions/ex/SadnessAfterEyeTouch.h"
+#include "interactions/ex/EmotionColor.h"
+#include "interactions/ex/DizzyAfterShaking.h"
+#include "interactions/ex/PetToSleep.h"
+#include "interactions/ex/HappyOnGentleTap.h"
+#include "interactions/ex/LookAtFinger.h"
+#include "interactions/ex/TickleToLaugh.h"
+#include "interactions/ex/SurprisedWhenPickedUp.h"
+#include "interactions/ex/WorriedWhenTilted.h"
+#include "interactions/ex/ScaredWhenFalling.h"
+#include "interactions/ex/SleepWhenFaceDown.h"
+#include "interactions/ex/LookWhereTurning.h"
+#include "interactions/ex/TalkingMouth.h"
+#include "interactions/ex/StartledByLoudNoise.h"
+#include "interactions/ex/WakeOnVoice.h"
+#include "interactions/ex/SquintInBrightLight.h"
+#include "interactions/ex/NoticeSomeoneClose.h"
+#include "interactions/ex/LowBatteryTired.h"
+#include "interactions/ex/Boredom.h"
+#include "interactions/ex/NightMode.h"
+#include "interactions/ex/MoodDrift.h"
 #include <new>
 #include <string.h>
 #include <vector>
@@ -284,13 +306,9 @@ struct Counter : InteractionBase
     bool fire = true;
     int checks = 0, performs = 0;
     unsigned long lastNow = 0;
-    void (*onPerform)(Counter &) = nullptr;
     bool check() override { checks++; lastNow = now(); return fire; }
-    void perform() override { performs++; if (onPerform) onPerform(*this); }
+    void perform() override { performs++; }
 };
-
-static InteractionList *g_list = nullptr;
-static Counter *g_other = nullptr;
 
 static void frame(RGBroboFace &f)
 {
@@ -298,8 +316,8 @@ static void frame(RGBroboFace &f)
     CHECK(f.tick());
 }
 
-// The interaction list: add/attach, capacity, enable, removal at any point (mid-frame
-// included), lifetimes, and EyeTouchBlink driven through a SharedTouch.
+// The interaction list: add/attach, capacity, enable, order, and EyeTouchBlink driven
+// through a FaceTouch.
 static void testInteractions()
 {
     srand(3);
@@ -324,13 +342,13 @@ static void testInteractions()
     CHECK(f.eyeAt(lx, ly) == LEFT && f.eyeAt(rx, ry) == RIGHT && f.eyeAt(0, 0) == -1);
     CHECK(f.eyeAt(R.x + R.w + 10, ry, 20) == RIGHT && f.eyeAt(R.x + R.w + 30, ry, 20) == -1);
 
-    // add() then attach(), chained; touches through a SharedTouch.
-    SharedTouch touch;
+    // add() then attach(), chained; touches through a FaceTouch.
+    FaceTouch touch;
     touch.press(lx, ly); // before attach: not ours
     touch.release();
     EyeTouchBlink eyeTouch;
     CHECK(&list.add(eyeTouch).attach(&touch) == &eyeTouch);
-    CHECK(eyeTouch.added() && list.contains(eyeTouch) && list.count() == 1);
+    CHECK(eyeTouch.added() && list.count() == 1);
     frame(f);
     CHECK(!f.eyeBlinking(LEFT) && !f.eyeBlinking(RIGHT));
 
@@ -373,7 +391,7 @@ static void testInteractions()
     settle(f);
 
     // Disabled: not even checked.
-    Counter a, b, c, d;
+    Counter a, b, c;
     list.add(a);
     a.isEnabled(false);
     frame(f);
@@ -388,37 +406,24 @@ static void testInteractions()
     // Full, and already added.
     list.add(b);
     list.add(c);
-    CHECK(!c.added() && list.count() == 3);
+    CHECK(b.added() && !c.added() && list.count() == 3);
     list.add(a);
     CHECK(list.count() == 3);
-    Interactions<2> other(f); // the face runs one list: the newest
-    CHECK(f.frameHook() == &other);
-    other.add(b);
-    CHECK(!list.contains(c) && !other.contains(b) && b.added());
+    {
+        Interactions<2> other(f); // the face runs one list: the newest
+        CHECK(f.frameHook() == &other);
+        other.add(b); // already in a list
+        CHECK(other.count() == 0);
+        other.add(c);
+        CHECK(other.count() == 1 && c.added());
+    }
+    CHECK(f.frameHook() == nullptr); // a list destroyed lets go of the face
     f.setFrameHook(&list);
 
-    // perform() removes itself and adds another: both take effect, nothing is skipped.
-    a.fire = true;
-    g_list = &list;
-    g_other = &c;
-    a.onPerform = [](Counter &self) { g_list->remove(self); g_list->add(*g_other); };
-    const int bChecks = b.checks;
+    // In the order added: eyeTouch, a, b. All enabled ones run every frame.
+    const int aChecks = a.checks, bChecks = b.checks;
     frame(f);
-    CHECK(!a.added() && c.added() && list.count() == 3); // c took a's slot
-    CHECK(a.checks == 3 && b.checks == bChecks + 1 && c.checks == 0);
-    frame(f);
-    CHECK(a.checks == 3 && b.checks == bChecks + 2 && c.checks == 1);
-
-    // remove() and clear().
-    CHECK(list.remove(b) && !list.remove(b) && !b.added() && list.count() == 2);
-    {
-        Counter temp; // destroyed while added: leaves the list
-        list.add(temp);
-        CHECK(list.count() == 3);
-    }
-    CHECK(list.count() == 2);
-    list.clear();
-    CHECK(list.count() == 0 && !eyeTouch.added() && !c.added());
+    CHECK(a.checks == aChecks + 1 && b.checks == bChecks + 1);
 
     // An interaction can drive the rest of the face, e.g. expressions.
     struct MakeHappy : InteractionBase
@@ -426,29 +431,21 @@ static void testInteractions()
         bool check() override { return face().expression() != Happy; }
         void perform() override { face().setEyeExpression(Happy); }
     } happy;
-    list.add(happy);
+    Interactions<2> list2(f);
+    list2.add(happy);
     CHECK(f.expression() == Normal);
     frame(f);
     CHECK(f.expression() == Happy);
 
     // Added, attached and switched off in one line: in the list, never run.
     Counter off;
-    list.add(off).isEnabled(false);
+    list2.add(off).isEnabled(false);
     frame(f);
-    CHECK(off.added() && !off.isEnabled() && off.checks == 0);
-
-    // A list destroyed first lets go of its interactions and of the face.
-    {
-        Interactions<1> temp(f);
-        temp.add(d);
-        CHECK(d.added());
-    }
-    CHECK(!d.added() && f.frameHook() == nullptr);
-    frame(f); // no hook: the face just animates
+    CHECK(off.added() && !off.isEnabled() && off.checks == 0 && list2.count() == 2);
 }
 
 // Tap (press and lift) at x, y, then run one frame.
-static void tap(RGBroboFace &f, SharedTouch &touch, int x, int y)
+static void tap(RGBroboFace &f, FaceTouch &touch, int x, int y)
 {
     touch.press(x, y);
     touch.release();
@@ -471,8 +468,9 @@ static void testAngerAfterEyeTouch()
     const int lx = rest.x + rest.w / 2, ly = rest.y + rest.h / 2;
 
     Interactions<2> list(f);
-    SharedTouch touch;
-    AngerAfterEyeTouch anger(3);
+    FaceTouch touch;
+    AngerAfterEyeTouch anger;
+    CHECK(anger.touches() == 3); // the default
     list.add(anger).attach(&touch).setAngryTime(4000); // frames here are 46 ms
 
     tap(f, touch, lx, ly);
@@ -541,9 +539,11 @@ static void testSadnessAfterEyeTouch()
     };
 
     Interactions<2> list(f);
-    SharedTouch touch;
-    SadnessAfterEyeTouch sadness(2);
+    FaceTouch touch;
+    SadnessAfterEyeTouch sadness;
+    CHECK(sadness.touches() == 3); // the default
     list.add(sadness).attach(&touch).setCryTime(2000);
+    sadness.setTouches(2);
     CHECK(tearPixels() == 0);
 
     tap(f, touch, lx, ly);
@@ -565,6 +565,648 @@ static void testSadnessAfterEyeTouch()
     settle(f, 120); // past the cry time: dry, and back to Normal
     CHECK(!sadness.crying() && !f.tears() && f.expression() == Normal);
     CHECK(tearPixels() == 0);
+}
+
+// FaceIMU: update() stores a sample and counts it; accel() / rotation() are the totals;
+// orientation and heading.
+static void testFaceIMU()
+{
+    FaceIMU imu;
+    CHECK(imu.samples == 0 && imu.accel() == 0 && imu.rotation() == 0);
+    imu.update(0, 0, 1, 0, 0, 0); // lying flat, still
+    CHECK(imu.samples == 1 && imu.az == 1 && fabsf(imu.accel() - 1) < 1e-6f && imu.rotation() == 0);
+    imu.update(3, 4, 0, 0, 30, 40); // a bump while turning
+    CHECK(imu.samples == 2 && imu.ax == 3 && imu.gz == 40);
+    CHECK(fabsf(imu.accel() - 5) < 1e-5f && fabsf(imu.rotation() - 50) < 1e-4f);
+
+    // Orientation and heading are set on their own and do not count as samples.
+    CHECK(imu.roll == 0 && imu.pitch == 0 && imu.yaw == 0 && imu.heading == 0);
+    imu.setOrientation(10, -20, 90);
+    CHECK(imu.roll == 10 && imu.pitch == -20 && imu.yaw == 90 && imu.samples == 2);
+    imu.setHeading(370); // wrapped into 0..360
+    CHECK(fabsf(imu.heading - 10) < 1e-4f);
+    imu.setHeading(-90);
+    CHECK(fabsf(imu.heading - 270) < 1e-4f);
+}
+
+// DizzyAfterShaking: a bump does nothing, a second of shaking makes it Confused and wobbling,
+// a pause in the shaking starts the count over, and it recovers to the earlier expression.
+static void testDizzyAfterShaking()
+{
+    srand(9);
+    g_millis = 0;
+    RGBroboFace f(SCR_W, SCR_H);
+    f.begin(SCR_W, SCR_H);
+    f.setEyeWidth(EYE_W);
+    f.setEyeHeight(EYE_H);
+    f.setAutoblinker(false);
+    f.addMouth(true);
+    settle(f);
+
+    Interactions<1> list(f);
+    FaceIMU imu;
+    imu.update(0, 0, 3, 0, 0, 0); // before attach: not ours
+    DizzyAfterShaking dizzy;
+    list.add(dizzy).attach(&imu);
+    frame(f);
+    CHECK(!dizzy.shaking() && !dizzy.dizzy());
+
+    // Shaking: a hard sample every other frame (92 ms apart, inside the 300 ms gap).
+    auto shakeFor = [&](int ms) {
+        for (int t = 0, k = 0; t < ms; t += FRAME_MS, k++)
+        {
+            if (k % 2 == 0) imu.update(k % 4 ? -2.5f : 2.5f, 0, 1, 0, 0, 0);
+            else imu.update(0, 0, 1, 0, 0, 0); // passing through rest
+            frame(f);
+        }
+    };
+    auto still = [&](int ms) {
+        for (int t = 0; t < ms; t += FRAME_MS)
+        {
+            imu.update(0, 0, 1, 0, 0, 0);
+            frame(f);
+        }
+    };
+
+    // Lying still, and a single bump: nothing.
+    still(500);
+    CHECK(!dizzy.shaking());
+    imu.update(0, 0, 3, 0, 0, 0);
+    frame(f);
+    CHECK(dizzy.shaking());
+    still(500);
+    CHECK(!dizzy.shaking() && !dizzy.dizzy() && f.expression() == Normal);
+
+    // Shaken for 0.6 s, a pause, 0.6 s again: never a whole second in one go.
+    shakeFor(600);
+    CHECK(dizzy.shaking() && !dizzy.dizzy());
+    still(400);
+    CHECK(!dizzy.shaking());
+    shakeFor(600);
+    CHECK(!dizzy.dizzy() && f.expression() == Normal);
+
+    // Keep going past a second: dizzy.
+    f.setEyeExpression(Happy);
+    still(400);
+    shakeFor(1200);
+    CHECK(dizzy.dizzy() && f.expression() == Confused && f.mouthShape() == MouthShape::Neutral);
+    CHECK(f.shaking());
+
+    // More shaking while dizzy is ignored.
+    shakeFor(500);
+    CHECK(dizzy.dizzy() && !dizzy.shaking());
+
+    // Recovers after the confused time (3 s from when it got dizzy), to Happy.
+    still(3000);
+    CHECK(!dizzy.dizzy() && f.expression() == Happy);
+
+    // A fast spin on its own (gyro only) also counts as shaking.
+    imu.update(0, 0, 1, 0, 400, 0);
+    frame(f);
+    CHECK(dizzy.shaking());
+    still(500);
+
+    // If the sketch changes the expression meanwhile, recovering leaves it alone.
+    dizzy.setConfusedTime(1000);
+    shakeFor(1200);
+    CHECK(dizzy.dizzy());
+    f.setEyeExpression(Sad);
+    still(1200);
+    CHECK(!dizzy.dizzy() && f.expression() == Sad);
+}
+
+// ---- The interaction ideas: one test each ---------------------------------------------------
+
+// A face for an interaction test, settled and with nothing moving on its own.
+static void quietFace(RGBroboFace &f, unsigned seed)
+{
+    srand(seed);
+    g_millis = 0;
+    f.begin(SCR_W, SCR_H);
+    f.setEyeWidth(EYE_W);
+    f.setEyeHeight(EYE_H);
+    f.setAutoblinker(false);
+    f.setCuriosity(false);
+    f.addMouth(true);
+    settle(f);
+}
+
+// Frames for about ms milliseconds.
+static void run(RGBroboFace &f, int ms)
+{
+    for (int t = 0; t < ms; t += FRAME_MS)
+        frame(f);
+}
+
+static void testPetToSleep()
+{
+    RGBroboFace f(SCR_W, SCR_H);
+    quietFace(f, 11);
+    Interactions<1> list(f);
+    FaceTouch touch;
+    PetToSleep pet;
+    list.add(pet).attach(&touch).setDrowseTime(1000);
+    CHECK(pet.strokes() == 3);
+
+    // A slow stroke: 6 frames (276 ms), 20 px a frame.
+    auto stroke = [&](int frames) {
+        touch.press(100, 400);
+        frame(f);
+        for (int k = 1; k <= frames; k++)
+        {
+            touch.press(100 + 20 * k, 400);
+            frame(f);
+        }
+        touch.release();
+        frame(f);
+    };
+    stroke(6);
+    CHECK(pet.count() == 1);
+    tap(f, touch, 100, 400); // a tap is not a stroke
+    stroke(2);               // nor a quick flick (40 px, 92 ms)
+    CHECK(pet.count() == 1);
+    stroke(6);
+    stroke(6);
+    CHECK(pet.drowsy() && pet.count() == 0 && f.expression() == Tired);
+    run(f, 1100);
+    CHECK(!pet.drowsy() && f.expression() == Sleep);
+    stroke(6); // asleep: strokes do nothing
+    CHECK(pet.count() == 0 && f.expression() == Sleep);
+}
+
+static void testHappyOnGentleTap()
+{
+    RGBroboFace f(SCR_W, SCR_H);
+    quietFace(f, 12);
+    Interactions<1> list(f);
+    FaceTouch touch;
+    HappyOnGentleTap gentle;
+    list.add(gentle).attach(&touch);
+    const FaceRect L = f.eyeBounds(LEFT);
+
+    tap(f, touch, L.x + L.w / 2, L.y + L.h / 2); // on an eye: not for this one
+    CHECK(!gentle.happy() && f.expression() == Normal);
+    f.setEyeExpression(Focused);
+    tap(f, touch, 5, 5); // a corner
+    CHECK(gentle.happy() && f.expression() == Happy);
+    run(f, 1500);
+    tap(f, touch, 5, 5); // again: happy for longer
+    run(f, 1500);
+    CHECK(gentle.happy());
+    run(f, 700);
+    CHECK(!gentle.happy() && f.expression() == Focused);
+}
+
+static void testLookAtFinger()
+{
+    RGBroboFace f(SCR_W, SCR_H);
+    quietFace(f, 13);
+    f.setPositionDistance(30);
+    Interactions<1> list(f);
+    FaceTouch touch;
+    LookAtFinger look;
+    list.add(look).attach(&touch);
+    const FaceRect rest = f.eyeBounds(LEFT);
+
+    touch.press(SCR_W - 10, rest.y + rest.h / 2); // far right, level with the eyes
+    frame(f);
+    CHECK(look.looking() == E);
+    settle(f);
+    CHECK(f.eyeBounds(LEFT).x > rest.x);
+    touch.press(SCR_W / 2, 5); // straight up
+    settle(f);
+    CHECK(look.looking() == S && f.eyeBounds(LEFT).y < rest.y); // the face's S is up
+    touch.press(5, SCR_H - 5); // down and left
+    frame(f);
+    CHECK(look.looking() == NW);
+    touch.release();
+    settle(f);
+    // Straight ahead again (C is the exact centre; the start may round 1 px off it).
+    CHECK(look.looking() == C && abs(f.eyeBounds(LEFT).x - rest.x) <= 1 && abs(f.eyeBounds(LEFT).y - rest.y) <= 1);
+}
+
+static void testTickleToLaugh()
+{
+    RGBroboFace f(SCR_W, SCR_H);
+    quietFace(f, 14);
+    Interactions<1> list(f);
+    FaceTouch touch;
+    TickleToLaugh tickle;
+    list.add(tickle).attach(&touch);
+
+    for (int i = 0; i < 3; i++) tap(f, touch, 200, 400);
+    CHECK(tickle.count() == 3 && !tickle.laughing());
+    run(f, 1600); // too slow: the next tap starts a new run
+    tap(f, touch, 200, 400);
+    CHECK(tickle.count() == 1 && !tickle.laughing());
+    for (int i = 0; i < 3; i++) tap(f, touch, 200, 400);
+    CHECK(tickle.laughing() && f.expression() == Excited && f.shaking());
+    run(f, 2100);
+    CHECK(!tickle.laughing() && f.expression() == Normal);
+}
+
+static void testSurprisedWhenPickedUp()
+{
+    RGBroboFace f(SCR_W, SCR_H);
+    quietFace(f, 15);
+    Interactions<1> list(f);
+    FaceIMU imu;
+    SurprisedWhenPickedUp up;
+    list.add(up).attach(&imu);
+    auto feed = [&](float az, int ms) {
+        for (int t = 0; t < ms; t += FRAME_MS)
+        {
+            imu.update(0, 0, az, 0, 0, 0);
+            frame(f);
+        }
+    };
+
+    feed(1.6f, 46); // a jolt without resting first: nothing
+    CHECK(!up.surprised());
+    feed(1.0f, 500); // not rested long enough
+    feed(1.6f, 46);
+    CHECK(!up.surprised());
+    f.setEyeExpression(Happy);
+    feed(1.0f, 1100);
+    CHECK(up.resting());
+    feed(1.6f, 46); // lifted
+    CHECK(up.surprised() && f.expression() == Surprised && !up.resting());
+    feed(1.3f, 500); // carried about: no new surprise, and it stays surprised
+    feed(1.0f, 1100);
+    CHECK(!up.surprised() && f.expression() == Happy);
+}
+
+static void testWorriedWhenTilted()
+{
+    RGBroboFace f(SCR_W, SCR_H);
+    quietFace(f, 16);
+    f.setPositionDistance(30);
+    Interactions<1> list(f);
+    FaceIMU imu;
+    WorriedWhenTilted tilt;
+    list.add(tilt).attach(&imu);
+    const FaceRect rest = f.eyeBounds(LEFT);
+
+    imu.setOrientation(20, 10, 0);
+    run(f, 200);
+    CHECK(!tilt.worried());
+    imu.setOrientation(40, 0, 0); // right side down
+    settle(f);
+    CHECK(tilt.worried() && f.expression() == Worried && f.eyeBounds(LEFT).x > rest.x);
+    imu.setOrientation(-40, 0, 0); // the other way: looks left
+    settle(f);
+    CHECK(tilt.worried() && f.eyeBounds(LEFT).x < rest.x);
+    imu.setOrientation(0, 28, 0); // pitch, still past the level mark (25)
+    settle(f);
+    CHECK(tilt.worried());
+    imu.setOrientation(0, 10, 0);
+    settle(f);
+    CHECK(!tilt.worried() && f.expression() == Normal && abs(f.eyeBounds(LEFT).x - rest.x) <= 1);
+}
+
+static void testScaredWhenFalling()
+{
+    RGBroboFace f(SCR_W, SCR_H);
+    quietFace(f, 17);
+    Interactions<1> list(f);
+    FaceIMU imu;
+    ScaredWhenFalling fall;
+    list.add(fall).attach(&imu);
+
+    imu.update(0, 0, 1, 0, 0, 0);
+    frame(f);
+    imu.update(0, 0, 0.1f, 0, 0, 0); // weightless...
+    frame(f);
+    CHECK(fall.falling() && !fall.scared());
+    imu.update(0.05f, 0, 0.1f, 0, 0, 0);
+    frame(f);
+    imu.update(0, 0.05f, 0.1f, 0, 0, 0);
+    frame(f); // ...for 92 ms
+    CHECK(fall.scared() && f.expression() == Surprised && f.shaking());
+    imu.update(0, 0, 3, 0, 0, 0); // landed
+    frame(f);
+    CHECK(!fall.falling());
+    run(f, 2100);
+    CHECK(!fall.scared() && f.expression() == Normal);
+}
+
+static void testSleepWhenFaceDown()
+{
+    RGBroboFace f(SCR_W, SCR_H);
+    quietFace(f, 18);
+    Interactions<1> list(f);
+    FaceIMU imu;
+    SleepWhenFaceDown down;
+    list.add(down).attach(&imu).setFaceDownTime(1000);
+    f.setEyeExpression(Happy);
+
+    imu.update(0, 0, -1, 0, 0, 0);
+    run(f, 500);
+    CHECK(down.faceDown() && !down.asleep());
+    imu.update(0, 0, 1, 0, 0, 0); // picked up before it slept
+    frame(f);
+    imu.update(0, 0, -1, 0, 0, 0);
+    run(f, 1100);
+    CHECK(down.asleep() && f.expression() == Sleep);
+    imu.update(0, 0, -0.6f, 0, 0, 0); // tipping, not yet over
+    frame(f);
+    CHECK(down.asleep());
+    imu.update(0, 0, 1, 0, 0, 0);
+    frame(f);
+    CHECK(!down.asleep() && f.expression() == Happy);
+}
+
+static void testLookWhereTurning()
+{
+    RGBroboFace f(SCR_W, SCR_H);
+    quietFace(f, 19);
+    Interactions<1> list(f);
+    FaceIMU imu;
+    LookWhereTurning turn;
+    list.add(turn).attach(&imu);
+
+    imu.update(0, 0, 1, 0, 40, 0); // slow: no
+    frame(f);
+    CHECK(turn.looking() == C);
+    imu.update(0, 0, 1, 0, 120, 0);
+    frame(f);
+    CHECK(turn.looking() == E);
+    imu.update(0, 0, 1, 0, 0, 0);
+    run(f, 400);
+    CHECK(turn.looking() == E); // still holding
+    run(f, 300);
+    CHECK(turn.looking() == C);
+    turn.setReverse(true);
+    imu.update(0, 0, 1, 0, 120, 0);
+    frame(f);
+    CHECK(turn.looking() == W);
+}
+
+static void testTalkingMouth()
+{
+    RGBroboFace f(SCR_W, SCR_H);
+    quietFace(f, 20);
+    Interactions<1> list(f);
+    int level = 0;
+    TalkingMouth talk;
+    list.add(talk).attach(&level);
+
+    frame(f);
+    CHECK(talk.open() == 0);
+    level = 128;
+    frame(f);
+    CHECK(talk.open() == 128);
+    level = 999;
+    frame(f);
+    CHECK(talk.open() == 255);
+    talk.setRange(100, 200);
+    level = 150;
+    frame(f);
+    CHECK(talk.open() == 127);
+    level = 50;
+    frame(f);
+    CHECK(talk.open() == 0);
+}
+
+static void testStartledByLoudNoise()
+{
+    RGBroboFace f(SCR_W, SCR_H);
+    quietFace(f, 21);
+    Interactions<1> list(f);
+    int level = 50;
+    StartledByLoudNoise startle;
+    list.add(startle).attach(&level);
+
+    run(f, 500);
+    CHECK(!startle.startled() && startle.average() == 50);
+    level = 120; // louder, but not a bang
+    frame(f);
+    CHECK(!startle.startled());
+    level = 50;
+    run(f, 500);
+    level = 300; // bang
+    frame(f);
+    CHECK(startle.startled() && f.expression() == Surprised && f.eyeBlinking(LEFT));
+    run(f, 1600); // the sound goes on: the average catches up, no new start
+    CHECK(!startle.startled() && f.expression() == Normal && startle.average() > 250);
+    run(f, 500);
+    CHECK(!startle.startled());
+}
+
+static void testWakeOnVoice()
+{
+    RGBroboFace f(SCR_W, SCR_H);
+    quietFace(f, 22);
+    Interactions<1> list(f);
+    int level = 300;
+    WakeOnVoice wake;
+    list.add(wake).attach(&level);
+
+    frame(f); // awake already: nothing
+    CHECK(f.expression() == Normal);
+    f.setEyeExpression(Sleep);
+    level = 100;
+    run(f, 200);
+    CHECK(f.expression() == Sleep);
+    wake.setWakeExpression(Happy);
+    level = 200;
+    frame(f);
+    CHECK(f.expression() == Happy && f.eyeBlinking(LEFT));
+}
+
+static void testSquintInBrightLight()
+{
+    RGBroboFace f(SCR_W, SCR_H);
+    quietFace(f, 23);
+    Interactions<1> list(f);
+    int light = 400;
+    SquintInBrightLight squint;
+    list.add(squint).attach(&light);
+    f.setEyeExpression(Happy);
+
+    light = 900; // a flash: too short
+    run(f, 200);
+    light = 400;
+    run(f, 600);
+    CHECK(squint.light() == SquintInBrightLight::Ok && f.expression() == Happy);
+    light = 900;
+    run(f, 600);
+    CHECK(squint.light() == SquintInBrightLight::Bright && f.expression() == Focused);
+    light = 50; // straight to dark
+    run(f, 600);
+    CHECK(squint.light() == SquintInBrightLight::Dark && f.expression() == Tired);
+    light = 400;
+    run(f, 600);
+    CHECK(squint.light() == SquintInBrightLight::Ok && f.expression() == Happy);
+}
+
+static void testNoticeSomeoneClose()
+{
+    RGBroboFace f(SCR_W, SCR_H);
+    quietFace(f, 24);
+    f.setPositionDistance(30);
+    Interactions<1> list(f);
+    int distance = 0; // nothing measured
+    NoticeSomeoneClose notice;
+    list.add(notice).attach(&distance);
+    const FaceRect rest = f.eyeBounds(LEFT);
+    f.setEyeExpression(Focused);
+
+    run(f, 200);
+    CHECK(!notice.someoneClose());
+    distance = 1000;
+    run(f, 200);
+    CHECK(!notice.someoneClose());
+    distance = 250;
+    frame(f);
+    CHECK(notice.someoneClose() && f.expression() == Happy);
+    distance = 400; // between near and far: still here
+    run(f, 300);
+    CHECK(notice.someoneClose());
+    distance = 800;
+    frame(f);
+    CHECK(!notice.someoneClose() && notice.lookingAround() && f.expression() == Focused);
+    settle(f, 10);
+    CHECK(f.eyeBounds(LEFT).x < rest.x); // glancing left first
+    run(f, 1200);
+    CHECK(!notice.lookingAround());
+    settle(f);
+    CHECK(abs(f.eyeBounds(LEFT).x - rest.x) <= 1);
+}
+
+static void testLowBatteryTired()
+{
+    RGBroboFace f(SCR_W, SCR_H);
+    quietFace(f, 25);
+    Interactions<1> list(f);
+    int battery = -1; // unknown
+    LowBatteryTired low;
+    list.add(low).attach(&battery);
+    f.setEyeColor(CYAN);
+    settle(f, 20);
+
+    run(f, 200);
+    CHECK(!low.low());
+    battery = 50;
+    run(f, 200);
+    CHECK(!low.low());
+    battery = 15;
+    frame(f);
+    settle(f, 20);
+    CHECK(low.low() && f.expression() == Tired && f.eyeColor(LEFT).c0 == 0x7800);
+    battery = 22; // charging, not there yet
+    run(f, 200);
+    CHECK(low.low());
+    battery = 30;
+    frame(f);
+    settle(f, 20);
+    CHECK(!low.low() && f.expression() == Normal && f.eyeColor(LEFT).c0 == CYAN);
+}
+
+static void testBoredom()
+{
+    RGBroboFace f(SCR_W, SCR_H);
+    quietFace(f, 26);
+    Interactions<1> list(f);
+    FaceTouch touch;
+    Boredom bored;
+    list.add(bored).attach(&touch).setBoredTime(2000);
+    bored.setTiredTime(2000);
+
+    run(f, 1500);
+    f.setEyeExpression(Happy); // something happened: the clock starts over
+    run(f, 1500);
+    CHECK(bored.stage() == 0);
+    run(f, 600);
+    CHECK(bored.stage() == 1 && f.expression() == Skeptic);
+    run(f, 2100);
+    CHECK(bored.stage() == 2 && f.expression() == Tired);
+    tap(f, touch, 10, 10); // someone is back
+    CHECK(bored.stage() == 0 && f.expression() == Happy);
+    f.setEyeExpression(Sleep); // asleep: never bored
+    run(f, 5000);
+    CHECK(bored.stage() == 0 && f.expression() == Sleep);
+}
+
+static void testNightMode()
+{
+    RGBroboFace f(SCR_W, SCR_H);
+    quietFace(f, 27);
+    Interactions<1> list(f);
+    int hour = -1;
+    NightMode night;
+    list.add(night).attach(&hour);
+    f.setEyeExpression(Happy);
+
+    run(f, 100);
+    hour = 12;
+    run(f, 100);
+    CHECK(!night.night());
+    hour = 23;
+    frame(f);
+    settle(f, 20);
+    CHECK(night.night() && f.expression() == Sleep && f.eyeColor(LEFT).c0 == 0x4208);
+    f.setEyeExpression(Surprised); // woken in the night: it stays awake
+    hour = 3;
+    run(f, 200);
+    CHECK(f.expression() == Surprised);
+    f.setEyeExpression(Sleep);
+    hour = 7; // morning
+    frame(f);
+    settle(f, 20);
+    CHECK(!night.night() && f.expression() == Happy && f.eyeColor(LEFT).c0 == WHITE);
+    night.setNight(1, 5); // a night that does not wrap midnight
+    hour = 23;
+    run(f, 100);
+    CHECK(!night.night());
+    hour = 2;
+    run(f, 100);
+    CHECK(night.night());
+}
+
+static void testMoodDrift()
+{
+    RGBroboFace f(SCR_W, SCR_H);
+    quietFace(f, 28);
+    Interactions<1> list(f);
+    MoodDrift drift;
+    list.add(drift).setInterval(1000, 1000);
+    drift.setMoodTime(500, 500);
+
+    run(f, 900);
+    CHECK(!drift.drifting() && f.expression() == Normal);
+    run(f, 200);
+    const eEmotions m = drift.mood();
+    CHECK(drift.drifting() && f.expression() == m);
+    CHECK(m == Happy || m == Focused || m == Skeptic || m == Excited);
+    run(f, 600);
+    CHECK(!drift.drifting() && f.expression() == Normal);
+
+    // Only from home: with another expression showing it waits.
+    const eEmotions only[] = {Excited};
+    drift.setMoods(only, 1);
+    f.setEyeExpression(Sad);
+    run(f, 1200);
+    CHECK(!drift.drifting() && f.expression() == Sad);
+    f.setEyeExpression(Normal);
+    bool drifted = false; // within the next wait (1 s), for its 0.5 s
+    for (int t = 0; t < 1100; t += FRAME_MS)
+    {
+        frame(f);
+        drifted |= drift.drifting() && f.expression() == Excited;
+    }
+    CHECK(drifted);
+}
+
+// Confused is an expression of its own: lopsided eyes, neutral mouth.
+static void testConfused()
+{
+    RGBroboFace f(SCR_W, SCR_H);
+    f.begin(SCR_W, SCR_H);
+    f.addMouth(true);
+    f.setEyeExpression(Confused);
+    CHECK(f.expression() == Confused && f.mouthShape() == MouthShape::Neutral);
+    CHECK(Confused == Worried + 1 && Tired == Confused + 1 && EMOTIONS_COUNT == 15);
 }
 
 // EmotionColor: the eye colour follows the expression, fading; emotions without a colour go
@@ -775,6 +1417,27 @@ int main()
     testAngerAfterEyeTouch();
     testSadnessAfterEyeTouch();
     testEmotionColor();
+    testFaceIMU();
+    testDizzyAfterShaking();
+    testConfused();
+    testPetToSleep();
+    testHappyOnGentleTap();
+    testLookAtFinger();
+    testTickleToLaugh();
+    testSurprisedWhenPickedUp();
+    testWorriedWhenTilted();
+    testScaredWhenFalling();
+    testSleepWhenFaceDown();
+    testLookWhereTurning();
+    testTalkingMouth();
+    testStartledByLoudNoise();
+    testWakeOnVoice();
+    testSquintInBrightLight();
+    testNoticeSomeoneClose();
+    testLowBatteryTired();
+    testBoredom();
+    testNightMode();
+    testMoodDrift();
     testColorFades();
     testGradientEyes();
 
