@@ -58,7 +58,7 @@ between the two, so the same sketch still runs on them.
 
 ```ini
 lib_deps =
-    https://github.com/ZSP-Electronics/RGB-Animated-Face.git#v2.1.0
+    https://github.com/ZSP-Electronics/RGB-Animated-Face.git#v2.2.0
 ```
 
 Add the graphics library your display uses next to it; the face needs nothing else. Pin a
