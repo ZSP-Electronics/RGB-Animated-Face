@@ -18,10 +18,12 @@
 // may use the face's whole public API (expressions, colours, mouth, blinkEyes(), eyeAt(),
 // ...). Keep them short: they run inside the frame.
 //
-// Nothing here is locked. Write the attached values from the task that calls face.tick()
-// (or guard them yourself if another task or an interrupt writes them).
+// RTOS: the face runs the interactions holding its list's lock. Write the attached values
+// from the task that calls face.tick(), or from another task inside interactions.write()
+// (see Interactions.h), never from an interrupt.
 
 #include "../RGBRoboFace.h"
+#include "FaceLock.h"
 #include <math.h>
 
 // A touch, in face coordinates: (0, 0) is the top-left of the area the face renders into.
@@ -111,15 +113,28 @@ public:
   InteractionBase &operator=(const InteractionBase &) = delete;
 
   // isEnabled(true / false) switches an interaction on or off in one line. Off, it stays in
-  // the list with its inputs but is skipped.
+  // the list with its inputs but is skipped. Safe from any task: once added, it takes the
+  // list's lock.
   //   eyeTouch.isEnabled(false);                                  // while running
   //   interactions.add(eyeTouch).attach(&touch).isEnabled(false); // added, but starts off
   InteractionBase &isEnabled(bool on)
   {
-    _enabled = on;
+    if (_lock)
+    {
+      FaceLockGuard g(*_lock);
+      _enabled = on;
+    }
+    else
+      _enabled = on;
     return *this;
   }
-  bool isEnabled() const { return _enabled; } // no argument: is it on?
+  bool isEnabled() const // no argument: is it on?
+  {
+    if (!_lock)
+      return _enabled;
+    FaceLockGuard g(*_lock);
+    return _enabled;
+  }
 
   // In an Interactions list (add() succeeded).
   bool added() const { return _added; }
@@ -137,6 +152,7 @@ private:
   friend class Interactions;
   bool _added = false;
   RGBroboFace *_face = nullptr;
+  FaceMutex *_lock = nullptr; // the list's, once added
   bool _enabled = true;
   unsigned long _now = 0;
 };

@@ -146,7 +146,7 @@ robot picks its own. The library ships some in `src/interactions/ex/`, and a ske
 its own the same way.
 
 A sketch sets up three things: the list (`Interactions<N>`, with room for N), an `#include`
-for each interaction it wants, and an object for each. Three example
+for each interaction it wants, and an object for each. Four example
 sketches show them in use, each driven by real hardware or, without it, from the Serial
 Monitor:
 
@@ -156,6 +156,8 @@ Monitor:
   `TickleToLaugh`, `Boredom`, `NightMode` and `MoodDrift`.
 - `examples/SensorInteractions`: the IMU, sound, light, distance and battery ones, with
   pretend sensors to replace with your own.
+- `examples/RTOS_Interactions` (ESP32): inputs written by their own FreeRTOS tasks through
+  `write()`, and the face run inside the lock so another task can change its expression.
 
 ```cpp
 #include <RGBRoboFace.h>
@@ -200,9 +202,40 @@ A disabled interaction stays in the list (keeping its place and its inputs) but 
 checked. `isEnabled()` with no argument says whether it is on.
 
 **Inputs are plain pointers.** `attach()` takes pointers to the sketch's own variables, and
-the interaction reads them each frame. Nothing is locked, so write those values, and call
-`add()`, from the task that calls `face.tick()`. If another task or an interrupt
-writes them, guard them yourself (or copy them across in `loop()` before `tick()`).
+the interaction reads them each frame. In a simple sketch that reads its sensors in `loop()`
+and calls `face.tick()` there too, that's all.
+
+**Safe with an RTOS.** Each `Interactions` list has a lock (`FaceLock.h`: a FreeRTOS
+recursive mutex on ESP32, nothing on boards without an RTOS). The face holds it while it runs
+the interactions. Another task that writes their inputs does it inside `write()`, which holds
+the same lock, so an interaction never sees half of an update (an x from one touch and a y
+from the next):
+
+```cpp
+void touchTask(void *) {                       // a FreeRTOS task reading the touch panel
+  for (;;) {
+    uint16_t x, y;
+    if (readPanel(&x, &y)) interactions.write([&] { touch.press(x, y); });
+    else                   interactions.write([&] { touch.release(); });
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
+}
+```
+
+`add()` and `isEnabled()` take the lock themselves, so they are safe from any task. Settings
+(`setTouches()`, ...) can go inside `write()` too, and `lock()` / `unlock()` hold it by hand.
+
+The face itself is only covered if it runs inside the lock as well. Do that, and any task can
+change it through `write()`:
+
+```cpp
+void loop() { interactions.write([&] { face.update(); }); }          // the face's task
+interactions.write([&] { face.setEyeExpression(Happy); });           // from any other task
+```
+
+The lock is recursive, so the face taking it again for the interactions is fine. Other tasks
+then wait at most one frame (the face's tick, plus the drawing if `update()` draws). Never
+call `write()` from an interrupt: in an ISR, set a `volatile` flag and do the write in a task.
 
 `FaceTouch` (`x`, `y`, `pressed`, plus `press()`/`release()`) counts presses, so a tap that
 lands and lifts between two frames still counts.
@@ -251,6 +284,7 @@ The pieces:
   the face, which runs it from `tick()`.
 - **`InteractionBase`**, **`FaceTouch`**, **`FaceIMU`** (`InteractionBase.h`): the base class
   and the touch and IMU inputs.
+- **`FaceMutex`**, **`FaceLockGuard`** (`FaceLock.h`): the list's lock for each platform.
 - **`ex/`**: the example interactions, one header each. Nothing includes them: a sketch
   includes the ones it uses (`#include <interactions/ex/EyeTouchBlink.h>`), creates an object
   and adds it. Each header's comment shows how, and every time and threshold has a setter
@@ -323,6 +357,17 @@ not), so check it out next to this repo:
 ```
 g++ -std=c++17 -Wall -fsanitize=address,undefined -I test/stub -I src -I ../ZGFX/src test/face_host_test.cpp src/*.cpp src/canvas/*.cpp $(find ../ZGFX/src -name '*.cpp') -o face_test && ./face_test
 ```
+
+The interactions under several threads (standing in for RTOS tasks), with ThreadSanitizer.
+Other threads write inputs, switch an interaction on and off and change the face, while the
+face runs; every value must arrive whole and ThreadSanitizer must report no data race:
+
+```
+g++ -std=c++17 -g -O1 -fsanitize=thread -I test/stub -I src -I ../ZGFX/src test/interaction_thread_test.cpp src/*.cpp src/canvas/*.cpp $(find ../ZGFX/src -name '*.cpp') -o thread_test -pthread && ./thread_test
+```
+
+(On newer Linux kernels ThreadSanitizer may need address randomisation off: run it with
+`setarch $(uname -m) -R ./thread_test`.)
 
 ## License
 
