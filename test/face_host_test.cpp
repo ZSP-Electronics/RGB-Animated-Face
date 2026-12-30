@@ -35,6 +35,7 @@
 #include "interactions/ex/Boredom.h"
 #include "interactions/ex/NightMode.h"
 #include "interactions/ex/MoodDrift.h"
+#include "marionette/FaceMarionette.h"
 #include <new>
 #include <string.h>
 #include <vector>
@@ -1632,8 +1633,156 @@ static void testMouthCurve()
     CHECK(!f.mouthCurved() && f.draw() == shape);
 }
 
+struct PuppetFace : OpenFace
+{
+    Interactions<2> list;
+    FaceMarionette m;
+    PuppetFace() : list(*this)
+    {
+        FaceSize s;
+        s.eyeWidth = EYE_W;
+        s.eyeHeight = EYE_H;
+        s.eyeRadius = 40;
+        s.eyeSpacing = 20;
+        s.mouthWidth = 140;
+        s.mouthHeight = 60;
+        addMouth(true, 40);
+        list.add(m).setSize(s);
+    }
+};
+
+static bool near(float a, float b) { return fabsf(a - b) < 0.01f; }
+
+static void testMarionetteMoods()
+{
+    CHECK(sizeof(FacePose) == FacePose::COUNT * sizeof(float));
+    FacePose q;
+    for (int i = 0; i < FacePose::COUNT; i++) q.set(i, (float)i);
+    CHECK(q.eye[LEFT].width == 0 && q.eye[RIGHT].botRound == 19 && q.gazeX == 20 && q.blink == 27);
+
+    // One full mood has the eyes of that expression (to the pixel of rounding).
+    for (int e = 0; e < EMOTIONS_COUNT; e++)
+    {
+        if (e == Surprised) continue; // its own proportions
+        g_millis = 0;
+        OpenFace a;
+        a.addMouth(true, 40);
+        a.setEyeExpression((eEmotions)e);
+        a.run(3000);
+        PuppetFace b;
+        b.m.setOnlyMood((eEmotions)e);
+        b.run(3000);
+        const std::vector<color_t> pa = a.draw(), pb = b.draw();
+        int diff = 0;
+        for (int i = 0; i < SCR_W * 245; i++) diff += pa[i] != pb[i];
+        CHECK(diff <= 4 * EYE_W);
+    }
+
+    g_millis = 0;
+    PuppetFace f;
+    f.m.setMood(Angry, 0.5f).setMood(Happy, 0.25f);
+    f.run(3000);
+    CHECK(near(f.m.pose().eye[LEFT].topInner, 0.25f) && near(f.m.pose().eye[LEFT].botCover, 0.25f / 3));
+    f.m.setMood(Angry, 1).setMood(Sad, 1).setMood(Happy, 0); // more than 1: shared
+    f.run(3000);
+    CHECK(near(f.m.pose().eye[RIGHT].topInner, 0.25f) && near(f.m.pose().eye[RIGHT].topOuter, 0.25f));
+    CHECK(near(f.m.pose().mouthCurve, -0.7f));
+
+    f.m.clearMoods(); // eases there, no jump
+    f.run(20);
+    CHECK(f.m.mood(Angry) > 0.8f);
+    f.run(3000);
+    CHECK(f.m.mood(Angry) == 0 && near(f.m.pose().mouthCurve, 0.2f));
+
+    const int x = f.eyeBounds(LEFT).x, y = f.eyeBounds(LEFT).y;
+    f.m.lookAt(1, 1);
+    f.run(1500);
+    CHECK(abs(f.eyeBounds(LEFT).x - x - 15) <= 1 && abs(f.eyeBounds(LEFT).y - y + 15) <= 1);
+    f.m.lookAt(0, 0).setSpeech(0.8f);
+    f.run(100);
+    CHECK(near(f.m.pose().mouthOpen, 0.8f));
+
+    f.setEyeExpression(Surprised); // from elsewhere: undone
+    f.run(40);
+    CHECK(f.expression() == Normal);
+    f.m.setMood((eEmotions)99, 1).setMood(Happy, NAN).lookAt(NAN, INFINITY);
+    f.run(100);
+    CHECK(f.m.pose().valid());
+}
+
+static void testMarionettePoses()
+{
+    g_millis = 0;
+    PuppetFace f;
+    f.m.setOnlyMood(Sad);
+    f.run(3000);
+    FacePose p;
+    p.mouthCurve = 0.5f;
+    p.eye[LEFT].height = 50; // clamped
+    CHECK(f.m.setPose(p));
+    f.run(20);
+    CHECK(f.m.posed() && f.m.pose().mouthCurve == 0.5f && near(f.m.pose().eye[LEFT].height, 1.6f));
+    for (int i = 0; i < FacePose::COUNT; i++) // any bad number: the pose is refused
+    {
+        FacePose bad;
+        bad.set(i, i % 2 ? NAN : -INFINITY);
+        CHECK(!f.m.setPose(bad));
+    }
+    f.run(400);
+    CHECK(f.m.posed() && f.m.pose().mouthCurve == 0.5f);
+    f.run(200); // no new pose for 500 ms: back to sad
+    CHECK(!f.m.posed() && near(f.m.pose().mouthCurve, -0.8f));
+
+    // Blinks work while poses arrive 30 times a second, one for each rise past 0.5.
+    int low = EYE_H, blinks = 0;
+    bool down = false;
+    for (int t = 0; t < 2000; t += 10)
+    {
+        if (t % 30 == 0)
+        {
+            FacePose b;
+            b.blink = t >= 500 && t < 1500 ? 1 : 0;
+            f.m.setPose(b);
+        }
+        f.run(10, 10);
+        const int h = f.height(LEFT);
+        if (t > 400 && h < low) low = h;
+        if (t > 400 && !down && h < EYE_H / 2) { down = true; blinks++; }
+        if (h > EYE_H * 9 / 10) down = false;
+    }
+    CHECK(low < 20 && blinks == 1 && f.height(LEFT) == EYE_H);
+
+    // Any stream of poses: drawing stays in bounds, and an abrupt one still moves smoothly.
+    srand(11);
+    for (int i = 0; i < 300; i++)
+    {
+        FacePose r;
+        for (int k = 0; k < FacePose::COUNT; k++) r.set(k, (rand() % 2001 - 1000) / 250.0f);
+        CHECK(f.m.setPose(r));
+        f.run(20);
+        if (i % 10 == 0) f.draw();
+    }
+    f.m.setPose(FacePose());
+    f.m.setPoseTimeout(5000);
+    f.run(2000);
+    FacePose tall;
+    tall.eye[LEFT].height = tall.eye[RIGHT].height = 1.5f;
+    f.m.setPose(tall);
+    int step = 0, y = f.eyeBounds(LEFT).y + f.eyeBounds(LEFT).h / 2; // the eye's middle
+    for (int i = 0; i < 100; i++)
+    {
+        f.run(10, 10);
+        const int n = f.eyeBounds(LEFT).y + f.eyeBounds(LEFT).h / 2;
+        if (abs(n - y) > step) step = abs(n - y);
+        y = n;
+    }
+    CHECK(step <= 8);
+}
+
 int main()
 {
+    testMarionetteMoods();
+    testMarionettePoses();
     testHeightDuringBlink();
     testExpressionDuringBlink();
     testSlantStaysStraight();

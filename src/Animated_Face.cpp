@@ -692,6 +692,13 @@ void Animated_Face::stepEyes() {
   surprisedEyePadding = easeTo(_easeSurprise, surprisedEyePadding, surprisedEyePaddingNext, W_SHAPE);
 
 
+  // With a mouth the eyes are placed by their open height: it eases too, or they would jump
+  // when a new height is set.
+  for (int s = 0; s < 2; s++) {
+    const int open = _eyes[s == LEFT ? LEFT_DEFAULT : RIGHT_DEFAULT].height;
+    _openHeight[s] = setup_complete ? easeTo(_easeOpen[s], _openHeight[s], open, W_OPEN) : open;
+  }
+
   //EYE Coordinates Default prior to modifications
   if (!mouthActive) {
     // Left eye
@@ -702,10 +709,10 @@ void Animated_Face::stepEyes() {
     _eyes[RIGHT].cY = _faceCenter_y - (_eyes[RIGHT].height / 2);
   } else {
     _eyes[LEFT].cX = _faceCenter_x - (_eyes[LEFT].width + _eyes[LEFT].distanceCenterX);
-    _eyes[LEFT].cY = _faceCenter_y - (_eyes[LEFT_DEFAULT].height - (_eyes[LEFT_DEFAULT].height - _eyes[LEFT].height) / 2) - _padding;
+    _eyes[LEFT].cY = _faceCenter_y - (_openHeight[LEFT] - (_openHeight[LEFT] - _eyes[LEFT].height) / 2) - _padding;
     // Right eye
     _eyes[RIGHT].cX = _faceCenter_x + (_eyes[RIGHT].distanceCenterX + 1);
-    _eyes[RIGHT].cY = _faceCenter_y - (_eyes[RIGHT_DEFAULT].height - (_eyes[RIGHT_DEFAULT].height - _eyes[RIGHT].height) / 2) - _padding;
+    _eyes[RIGHT].cY = _faceCenter_y - (_openHeight[RIGHT] - (_openHeight[RIGHT] - _eyes[RIGHT].height) / 2) - _padding;
   }
 
   // Open eyes again after closing them

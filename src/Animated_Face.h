@@ -308,6 +308,8 @@ private:
   int easeTo(Ease &e, int current, int target, float omega);
   Ease _ease[2][17];  // per eye: width, height, distX, distY, radius, then 6 values for each lid
   Ease _easeSurprise;
+  Ease _easeOpen[2];
+  int _openHeight[2] = {0, 0};  // the eyes' open height, eased: where they sit above a mouth
   Ease _easeCurve, _easeCurveOpen;
   unsigned long _lastStepMs = 0;
   float _stepDt = 20.0f;     // ms since the previous step, clamped to 1..60

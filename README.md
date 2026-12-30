@@ -41,6 +41,38 @@ face.setMouthOpen(120);                          // opens at any curve
 Depths are fractions of the eye's open height, so set its size first. `setEyeExpression()`
 replaces all of these, and `setMouthShape()` replaces the curve.
 
+### Moods in any mixture, or a model
+
+`FaceMarionette` drives all of that for you, every frame. Give it moods, or whole poses from
+a small model:
+
+```cpp
+#include <interactions/Interactions.h>
+#include <marionette/FaceMarionette.h>
+
+Interactions<1> interactions(face);
+FaceMarionette marionette;
+
+FaceSize size;                                  // what 1.0 means, in pixels
+size.eyeWidth = 80; size.eyeHeight = 90;
+interactions.add(marionette).setSize(size);     // add it last
+
+marionette.setMood(Happy, 0.7f);                // moods mix and ease over setMoodTime()
+marionette.setMood(Tired, 0.3f);
+marionette.lookAt(-0.5f, 0.2f);                 // left, a little up
+marionette.setSpeech(level);                    // 0..1, opens the mouth in any mood
+
+FacePose pose;                                  // or: 28 numbers from a model, ~30 a second
+for (int i = 0; i < FacePose::COUNT; i++) pose.set(i, output[i]);
+marionette.setPose(pose);                       // false, and ignored, if one is NaN
+```
+
+When poses stop coming for `setPoseTimeout()` (500 ms), the face goes back to its moods.
+`moodPose(Happy)` is the hand-made pose behind a mood, to change to taste. The marionette
+sets the eyes' size, lids and spacing, the face's offset and the mouth itself, so leave out
+interactions that set expressions; blinks, colours, shakes and tears still work. See
+`examples/FaceMarionette`.
+
 ### Shaking and tears
 
 `face.shake(ms, px)` shakes the whole face side to side, dying away over `ms` (sharp, not
@@ -97,6 +129,7 @@ lib_deps =
 | `src/RGBRoboFace.h/.cpp` | `RGBroboFace`, derived from `Animated_Face`. Defines the emotions (`eEmotions`) and the eyelid shapes for each one (`setEyeExpression()`), plus the optional TFT_eSPI sprite target. This is the class a sketch uses. |
 | `src/canvas/` | `FaceCanvas`, the interface the face draws through, and header-only adapters for real targets; see [Drawing](#drawing). |
 | `src/interactions/` | Optional behaviours the face runs every frame: an `if` and an action each, fed by pointers to the sketch's values; see [Interactions](#interactions). |
+| `src/marionette/` | Optional, header-only. `FacePose`, a whole face as 28 numbers, and `FaceMarionette`, which drives the face from moods or a model's poses. |
 
 ## Drawing
 
