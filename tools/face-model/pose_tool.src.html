@@ -25,7 +25,12 @@ button[aria-pressed=true] { border-color:var(--accent); color:var(--accent) }
 .row { display:grid; grid-template-columns:142px 1fr 38px; gap:8px; align-items:center; min-height:26px }
 .row label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .row output { text-align:right; font-variant-numeric:tabular-nums; color:var(--quiet); font-size:12px }
-.row.on label, .row.on output { color:var(--accent) }
+.row.on label, .row.on output, #pose output { color:var(--accent) }
+#pose .row, #poseHead { grid-template-columns:128px 1fr 38px 50px }
+#poseHead { display:grid; gap:8px; color:var(--quiet); font-size:12px; text-align:right; position:sticky; top:-12px; background:var(--panel); padding:6px 0; z-index:1 }
+#poseHead span:first-child { grid-column:3; color:var(--accent) }
+.start { padding:1px 6px; font-size:12px; text-align:right; font-variant-numeric:tabular-nums }
+.start:disabled { opacity:1; background:none; border-color:transparent; color:var(--quiet) }
 input[type=range] { width:100%; accent-color:var(--accent); margin:0 }
 .bar { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0 }
 .check { display:flex; gap:7px; align-items:center }
@@ -71,12 +76,13 @@ input[type=range] { width:100%; accent-color:var(--accent); margin:0 }
   </section>
   <section class="scroll">
     <h2>2. The face you want</h2>
-    <p>It starts as the hand-made rules. Change only what should be different. Once you move a slider here, changing the situation keeps your pose.</p>
+    <p>It starts as the hand-made rules. Change only what should be different. Sliders you move keep your value if you change the situation. <b>Start</b> is what the situation gives: click it to put that slider back.</p>
     <div class="bar">
       <button id="fromRules">Back to rules</button>
       <button id="fromModel" disabled>Start from model</button>
       <label class="check"><input type="checkbox" id="both" checked> Both eyes together</label>
     </div>
+    <div id="poseHead"><span>Now</span><span>Start</span></div>
     <div id="pose"></div>
   </section>
 </main>
@@ -110,18 +116,24 @@ FaceEngine().then(E => {
   const rulesFor = x => { put(x); E._rules(); return take(NO); };
   const modelFor = x => { put(x); E._modelPose(); return take(NO); };
 
-  let x = new Array(NI).fill(0), pose = rulesFor(x), edited = false;
+  let x = new Array(NI).fill(0), base = rulesFor(x), pose = base.slice();  // base: the face the situation gives
   let examples = [], current = -1, view = 'mine', hasModel = false, unsaved = false;
   const xRows = [], pRows = [];
 
   function note(t) { $('note').textContent = t; }
-  function row(parent, name, lo, hi, step, fn) {
+  // With reset, the row also shows the value the situation gives, as a button that goes back to it.
+  function row(parent, name, lo, hi, step, fn, reset) {
     const d = document.createElement('div'); d.className = 'row';
     const l = document.createElement('label'), r = document.createElement('input'), o = document.createElement('output');
     r.type = 'range'; r.min = lo; r.max = hi; r.step = step; r.id = 'r' + Math.random().toString(36).slice(2); l.htmlFor = r.id;
     l.textContent = name; l.title = name; r.addEventListener('input', () => fn(+r.value));
     d.append(l, r, o); parent.append(d);
-    return { set(v, on) { r.value = v; o.textContent = (+v).toFixed(2); d.classList.toggle('on', on); }, label: l };
+    const b = reset && document.createElement('button');
+    if (b) { b.className = 'start'; b.addEventListener('click', () => { reset(); r.focus(); }); d.append(b); }
+    return { set(v, on, from) {
+      r.value = v; o.textContent = (+v).toFixed(2); d.classList.toggle('on', on);
+      if (b) { b.textContent = from.toFixed(2); b.disabled = !on; b.title = on ? 'Back to ' + b.textContent : ''; b.setAttribute('aria-label', name + ': situation gives ' + b.textContent + (on ? ', reset' : '')); }
+    }, label: l };
   }
   function head(parent, t) { const h = document.createElement('h3'); h.textContent = t; parent.append(h); return h; }
 
@@ -138,26 +150,32 @@ FaceEngine().then(E => {
     if (i === 20) head(P, 'Look'); if (i === 23) head(P, 'Mouth');
     pRows[i] = row(P, i < 20 ? EYE_LABEL[i % 10] : REST_LABEL[i - 20], LO[i], HI[i], 0.01, v => {
       pose[i] = v; if (i < 10 && $('both').checked) pose[i + 10] = v;
-      edited = true; setView('mine'); draw();
+      setView('mine'); draw();
+    }, () => {
+      pose[i] = base[i]; if (i < 10 && $('both').checked) pose[i + 10] = base[i + 10];
+      setView('mine'); draw();
     });
     if (i >= 10 && i < 20) rightRows.push(pRows[i].label.parentElement);
   }
 
-  function shown() { return view === 'rules' ? rulesFor(x) : view === 'model' ? modelFor(x) : pose; }
+  const changed = i => Math.abs(pose[i] - base[i]) > 0.005;
+  function shown() { return view === 'rules' ? base : view === 'model' ? modelFor(x) : pose; }
   function draw() {
-    const rules = rulesFor(x);
     x.forEach((v, i) => xRows[i].set(v, v !== 0));
-    for (let i = 0; i < NO - 1; i++) pRows[i].set(pose[i], Math.abs(pose[i] - rules[i]) > 0.005);
+    for (let i = 0; i < NO - 1; i++) pRows[i].set(pose[i], changed(i) || (i < 10 && $('both').checked && changed(i + 10)), base[i]);
     put(shown()); E._setPose();
   }
   function setView(v) {
     view = v;
     for (const [id, n] of [['viewMine','mine'],['viewRules','rules'],['viewModel','model']]) $(id).setAttribute('aria-pressed', v === n);
   }
-  // Until a slider is moved, the pose follows the rules. After that it is left alone.
-  function situationChanged() { if (!edited) pose = rulesFor(x); draw(); }
+  // Sliders that were moved keep their value. The rest follow the situation.
+  function situationChanged() {
+    const moved = pose.map((_, i) => changed(i));
+    base = rulesFor(x); pose = pose.map((v, i) => moved[i] ? v : base[i]); draw();
+  }
   function start(newX, newPose, index) {
-    x = newX.slice(); pose = newPose ? newPose.slice() : rulesFor(x); edited = !!newPose; current = index;
+    x = newX.slice(); base = rulesFor(x); pose = (newPose || base).slice(); current = index;
     $('both').checked = EYE.every((_, i) => Math.abs(pose[i] - pose[i + 10]) < 0.005);
     eyes(); setView('mine'); draw(); list();
   }
@@ -166,7 +184,7 @@ FaceEngine().then(E => {
     leftHead.textContent = b ? 'Eyes' : 'Left eye'; rightRows.forEach(e => { e.style.display = b ? 'none' : ''; });
   }
   $('both').addEventListener('change', () => {
-    if ($('both').checked) { for (let i = 0; i < 10; i++) pose[i + 10] = pose[i]; edited = true; }
+    if ($('both').checked) { for (let i = 0; i < 10; i++) pose[i + 10] = pose[i]; }
     eyes(); draw();
   });
 
@@ -194,7 +212,7 @@ FaceEngine().then(E => {
   function add() {
     const e = { inputs: x.slice(), pose: pose.map(v => +v.toFixed(4)) };
     if (current >= 0) examples[current] = e; else { examples.push(e); current = examples.length - 1; }
-    edited = true; unsaved = true; keep(); list();
+    unsaved = true; keep(); list();
     note('Example ' + (current + 1) + ' saved.');
   }
 
@@ -221,8 +239,8 @@ FaceEngine().then(E => {
 
   $('random').addEventListener('click', () => { start(randomSituation(), null, -1); note(''); });
   $('clear').addEventListener('click', () => { start(new Array(NI).fill(0), null, -1); note(''); });
-  $('fromRules').addEventListener('click', () => { pose = rulesFor(x); edited = false; $('both').checked = EYE.every((_, i) => pose[i] === pose[i + 10]); eyes(); setView('mine'); draw(); });
-  $('fromModel').addEventListener('click', () => { pose = modelFor(x); edited = true; $('both').checked = false; eyes(); setView('mine'); draw(); });
+  $('fromRules').addEventListener('click', () => { pose = base.slice(); $('both').checked = EYE.every((_, i) => pose[i] === pose[i + 10]); eyes(); setView('mine'); draw(); });
+  $('fromModel').addEventListener('click', () => { pose = modelFor(x); $('both').checked = false; eyes(); setView('mine'); draw(); });
   $('add').addEventListener('click', () => { add(); const t = $('note').textContent; start(randomSituation(), null, -1); note(t); });
   $('addStay').addEventListener('click', add);
   $('blink').addEventListener('click', () => E._blink());

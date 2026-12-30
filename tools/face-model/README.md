@@ -13,7 +13,8 @@ draws the same face.
 
 1. Press **Random situation**, or set the sliders on the left: a mood, and what the robot senses.
 2. The face starts as the rules have it. Move the sliders on the right until it looks right to
-   you. If it already does, leave it.
+   you. If it already does, leave it. Green is the value now, and **Start** beside it is what the
+   situation gave: click it to put that slider back.
 3. Press **Save example, next situation** and repeat.
 4. Press **Save training file** at the end. You get `face_examples.json`. The page also keeps
    your work in the browser, and **Open training file** adds a file's examples to it.
