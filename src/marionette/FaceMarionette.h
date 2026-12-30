@@ -25,9 +25,13 @@
 //     marionette.setMood(Tired, 0.3f);    // ...and a bit tired
 //     marionette.lookAt(-0.5f, 0.2f);     // left, a little up
 //
-// A model sends poses instead, about 30 a second: marionette.setPose(pose). A pose with a bad
-// number in it is refused, and when no good pose has come for setPoseTimeout() the face goes
-// back to the moods by itself.
+// setInputs() tells it what the robot senses: it looks at the person and opens its mouth with
+// the robot's voice. With setModel(), a small network trained on your own examples also
+// adjusts the face to the moods and the inputs together (FaceModel.h, tools/face-model).
+//
+// Whole poses can come from elsewhere too, about 30 a second: marionette.setPose(pose). A
+// pose with a bad number in it is refused, and when no good pose has come for
+// setPoseTimeout() the face goes back to the moods by itself.
 //
 // It sets the eyes' size, spacing and lids, the face's offset and the mouth every frame, so
 // it must be the only thing that does. Add it last, and leave out interactions that set
@@ -39,6 +43,7 @@
 
 #include "../interactions/InteractionBase.h"
 #include "FacePose.h"
+#include "FaceModel.h"
 
 // The face at its normal size, in pixels: what a pose's 1.0 stands for.
 struct FaceSize {
@@ -85,19 +90,38 @@ public:
   // The pose a mood stands for, to change to taste.
   FacePose &moodPose(eEmotions e) { return _poses[known(e) ? e : Normal]; }
 
-  // Where to look with moods, -1..1: right and up are positive. A model's pose has its own.
+  // Where to look with moods, -1..1: right and up are positive. A setPose() pose has its own.
   FaceMarionette &lookAt(float x, float y) {
     _lookX = x > 0 ? unit(x) : -unit(-x);
     _lookY = y > 0 ? unit(y) : -unit(-y);
     return *this;
   }
-  // The robot's own speech level, 0..1: opens the mouth at least this far, moods or model.
+  // The robot's own speech level, 0..1: opens the mouth at least this far, in any mood.
   FaceMarionette &setSpeech(float level) {
     _speech = unit(level);
     return *this;
   }
 
-  // A whole face from a model. Values outside their range are clamped. False, and ignored, if
+  // What the robot senses now. While a person is seen the face looks at them, on top of
+  // lookAt(); speech does what setSpeech() does. A model gets all of it.
+  FaceMarionette &setInputs(const FaceInputs &in) {
+    _in = in;
+    for (int i = 0; i < FaceInputs::COUNT; i++) {  // -1..1, NaN: 0
+      const float v = in.get(i);
+      _in.set(i, v > 0 ? unit(v) : -unit(-v));
+    }
+    return setSpeech(_in.speech);
+  }
+  // A trained model, used from the next frame; nullptr for the moods alone. It must live as
+  // long as it is used. False, and not used, if its weights do not fit this library version.
+  bool setModel(const FaceModel *model) {
+    _net = model && model->ready() ? model : nullptr;
+    return !model || _net;
+  }
+  // The pose the moods, and the person's place, give without the model.
+  FacePose rules() const { return blend(); }
+
+  // A whole face from outside. Values outside their range are clamped. False, and ignored, if
   // one is not a number.
   bool setPose(const FacePose &pose) {
     if (!pose.valid()) return false;
@@ -112,9 +136,9 @@ public:
     return *this;
   }
   void releasePose() { _posed = _fresh = false; }  // back to the moods now
-  bool posed() const { return _posed; }            // a model's pose is in charge
+  bool posed() const { return _posed; }            // a pose from setPose() is in charge
 
-  // What the face was last told to do (a model's "previous output" input).
+  // What the face was last told to do.
   const FacePose &pose() const { return _now_pose; }
 
 protected:
@@ -130,6 +154,7 @@ protected:
       _posed = false;
     }
     FacePose p = _posed ? _model : blend();
+    if (!_posed && _net) _net->correct(_level, _in, p);  // a bad result leaves p as it was
     if (_speech > p.mouthOpen) p.mouthOpen = _speech;
     apply(p);
     _now_pose = p;
@@ -165,8 +190,9 @@ private:
       for (int i = 0; i < FacePose::COUNT; i++)
         p.set(i, p.get(i) + w * (_poses[e].get(i) - _poses[Normal].get(i)));
     }
-    p.gazeX += _lookX;
-    p.gazeY += _lookY;
+    const float person = _in.personSeen > 0.5f ? 1 : 0;
+    p.gazeX += _lookX + person * _in.personX;
+    p.gazeY += _lookY + person * _in.personY;
     if (!p.valid()) p = FacePose();  // a moodPose() was given a bad number
     p.clamp();
     return p;
@@ -204,7 +230,10 @@ private:
   float _lookX = 0, _lookY = 0;
   float _speech = 0;
 
-  FacePose _model;
+  FaceInputs _in;
+  const FaceModel *_net = nullptr;
+
+  FacePose _model;  // the last setPose()
   FacePose _now_pose;
   bool _posed = false;
   bool _fresh = false;  // a pose came since the last frame

@@ -1779,8 +1779,57 @@ static void testMarionettePoses()
     CHECK(step <= 8);
 }
 
+// The network against sums done by hand, and the marionette using it.
+static void testFaceModel()
+{
+    const int H = 2;
+    std::vector<float> w(FaceModel::weightCount(H), 0.0f);
+    CHECK(w.size() == (size_t)(2 * 31 + 2 * 3 + 28 * 3));
+    const int IN = FaceModel::INPUTS, L2 = H * (IN + 1), L3 = L2 + H * (H + 1);
+    w[Happy - 1] = 1;                             // unit 0 = tanh(happy + 0.1)
+    w[H * IN] = 0.1f;
+    w[IN + FaceModel::MOODS + 4] = 2;             // unit 1 = tanh(2 * touched)
+    w[L2] = 1;                                    // second layer: 0 <- 0, 1 <- 1
+    w[L2 + 3] = 1;
+    w[L3 + 23 * H] = 0.25f;                       // mouthCurve += range 2 * (0.25 * unit 0 ...
+    w[L3 + 23 * H + 1] = -0.5f;                   //                       - 0.5 * unit 1 + 0.05)
+    w[L3 + 28 * H + 23] = 0.05f;
+    w[L3 + 28 * H + 27] = 1;                      // blink: never corrected
+    const FaceModel model(w.data(), (long)w.size(), H);
+    CHECK(model.ready() && !FaceModel(w.data(), (long)w.size() - 1, H).ready() && !FaceModel(nullptr, 0, H).ready());
+
+    g_millis = 0;
+    PuppetFace f;
+    FaceInputs in;
+    in.touched = 1;
+    CHECK(f.m.setModel(&model));
+    f.m.setMood(Happy, 0.5f).setInputs(in);
+    f.run(3000);
+    const float want = 0.45f + 2 * (0.25f * tanhf(tanhf(0.6f)) - 0.5f * tanhf(tanhf(2)) + 0.05f);
+    CHECK(fabsf(f.m.pose().mouthCurve - want) < 1e-4f && f.m.pose().blink == 0);
+    CHECK(near(f.m.rules().mouthCurve, 0.45f));
+
+    in = FaceInputs(); // the person's place and the voice work without a model
+    in.personSeen = 1;
+    in.personX = -0.5f;
+    in.speech = 0.6f;
+    in.roll = NAN;
+    f.m.setInputs(in);
+    CHECK(f.m.setModel(nullptr));
+    f.run(100);
+    CHECK(near(f.m.pose().gazeX, -0.5f) && near(f.m.pose().mouthOpen, 0.6f));
+
+    w[L3] = NAN; // a broken model: the moods carry on
+    f.m.setModel(&model);
+    f.run(100);
+    CHECK(f.m.pose().valid() && near(f.m.pose().mouthCurve, 0.45f));
+    const FaceModel wrong(w.data(), 5, H);
+    CHECK(!f.m.setModel(&wrong));
+}
+
 int main()
 {
+    testFaceModel();
     testMarionetteMoods();
     testMarionettePoses();
     testHeightDuringBlink();

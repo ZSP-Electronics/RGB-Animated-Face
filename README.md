@@ -67,6 +67,10 @@ for (int i = 0; i < FacePose::COUNT; i++) pose.set(i, output[i]);
 marionette.setPose(pose);                       // false, and ignored, if one is NaN
 ```
 
+A small model can also learn your taste from examples. Make them in a browser with
+`tools/face-model/pose_tool.html`, train with one command, and pass the result to
+`setModel()`; [tools/face-model](tools/face-model/README.md) has the steps.
+
 When poses stop coming for `setPoseTimeout()` (500 ms), the face goes back to its moods.
 `moodPose(Happy)` is the hand-made pose behind a mood, to change to taste. The marionette
 sets the eyes' size, lids and spacing, the face's offset and the mouth itself, so leave out
@@ -129,7 +133,8 @@ lib_deps =
 | `src/RGBRoboFace.h/.cpp` | `RGBroboFace`, derived from `Animated_Face`. Defines the emotions (`eEmotions`) and the eyelid shapes for each one (`setEyeExpression()`), plus the optional TFT_eSPI sprite target. This is the class a sketch uses. |
 | `src/canvas/` | `FaceCanvas`, the interface the face draws through, and header-only adapters for real targets; see [Drawing](#drawing). |
 | `src/interactions/` | Optional behaviours the face runs every frame: an `if` and an action each, fed by pointers to the sketch's values; see [Interactions](#interactions). |
-| `src/marionette/` | Optional, header-only. `FacePose`, a whole face as 28 numbers, and `FaceMarionette`, which drives the face from moods or a model's poses. |
+| `src/marionette/` | Optional, header-only. `FacePose`, a whole face as 28 numbers, and `FaceMarionette`, which drives the face from moods, optionally corrected by a trained `FaceModel`. |
+| `tools/face-model/` | The pose tool and the training script for `FaceModel`. Not part of the build. |
 
 ## Drawing
 

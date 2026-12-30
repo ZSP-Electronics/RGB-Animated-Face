@@ -4,8 +4,13 @@
 // Serial Monitor (115200 baud):
 //   h a s t   more happy / angry / sad / tired (press again for more, past 1 it is back to 0)
 //   n         back to normal
-//   m         a pretend model takes over for 5 s, sending 30 poses a second; when it stops,
-//             the face goes back to its moods by itself
+//   p         a pretend touch for 2 s
+//   o         switch the trained model on or off (see below)
+//   m         something else takes over for 5 s, sending 30 poses a second; when it stops, the
+//             face goes back to its moods by itself
+//
+// Trained model: copy the face_model.h that tools/face-model/train.py writes into this
+// sketch's folder and it is used. Without it, the face runs on the hand-made moods.
 //
 // Needs TFT_eSPI configured for your board (User_Setup.h) and enough RAM for a full-screen
 // 16-bit sprite (width * height * 2 bytes; use PSRAM on an ESP32-S3).
@@ -14,6 +19,12 @@
 #include <RGBRoboFace.h>
 #include <interactions/Interactions.h>
 #include <marionette/FaceMarionette.h>
+#if __has_include("face_model.h")
+  #include "face_model.h"
+  const FaceModel *trained = &faceModel;
+#else
+  const FaceModel *trained = nullptr;
+#endif
 
 TFT_eSPI tft;
 TFT_eSprite spr(&tft);
@@ -23,7 +34,9 @@ Interactions<1> interactions(face);
 FaceMarionette marionette;
 
 float amount[EMOTIONS_COUNT];
-unsigned long modelUntil = 0, lastPose = 0;
+unsigned long posesUntil = 0, lastPose = 0;
+unsigned long touchedAt = 0;
+bool everTouched = false, modelOn = true;
 
 void setup() {
   Serial.begin(115200);
@@ -45,6 +58,7 @@ void setup() {
   size.mouthWidth = 90;
   size.mouthHeight = 40;
   interactions.add(marionette).setSize(size);
+  if (!marionette.setModel(trained)) Serial.println("face_model.h does not fit this version");
 }
 
 void more(eEmotions e) {
@@ -63,14 +77,36 @@ void readSerial() {
         for (float &a : amount) a = 0;
         marionette.clearMoods();
         break;
-      case 'm': modelUntil = millis() + 5000; break;
+      case 'p':
+        touchedAt = millis();
+        everTouched = true;
+        break;
+      case 'o':
+        modelOn = !modelOn;
+        marionette.setModel(modelOn ? trained : nullptr);
+        Serial.println(!trained ? "no face_model.h" : modelOn ? "model on" : "model off");
+        break;
+      case 'm': posesUntil = millis() + 5000; break;
     }
   }
 }
 
-// Stands in for a model: looks around in a circle, smiling more on one side.
-void runModel() {
-  if ((long)(modelUntil - millis()) <= 0 || millis() - lastPose < 33) return;
+// What the robot senses. This sketch only has a pretend touch in the middle of the screen;
+// fill in what your robot has, on the scales in FaceModel.h.
+void senseWorld() {
+  FaceInputs in;
+  if (everTouched) {
+    const unsigned long ago = millis() - touchedAt;
+    in.touched = ago < 2000 ? 1 : 0;
+    in.touchRecent = ago < 2000 ? 1 : ago < 7000 ? 1 - (ago - 2000) / 5000.0f : 0;
+    if (ago > 7000) everTouched = false;
+  }
+  marionette.setInputs(in);
+}
+
+// Whole poses from outside: looks around in a circle, smiling more on one side.
+void sendPoses() {
+  if ((long)(posesUntil - millis()) <= 0 || millis() - lastPose < 33) return;
   lastPose = millis();
   const float a = millis() * 0.002f;
   FacePose pose;
@@ -82,7 +118,8 @@ void runModel() {
 
 void loop() {
   readSerial();
-  runModel();
+  senseWorld();
+  sendPoses();
   face.update();
   spr.pushSprite(0, 0);
 }
