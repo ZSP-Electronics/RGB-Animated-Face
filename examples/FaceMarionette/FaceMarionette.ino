@@ -12,6 +12,9 @@
 // Trained model: copy the face_model.h that tools/face-model/train.py writes into this
 // sketch's folder and it is used. Without it, the face runs on the hand-made moods.
 //
+// The face takes the colour of its moods. Your own colours: copy the face_colors.h that the
+// pose tool saves into this sketch's folder.
+//
 // Needs TFT_eSPI configured for your board (User_Setup.h) and enough RAM for a full-screen
 // 16-bit sprite (width * height * 2 bytes; use PSRAM on an ESP32-S3).
 
@@ -24,6 +27,12 @@
   const FaceModel *trained = &faceModel;
 #else
   const FaceModel *trained = nullptr;
+#endif
+
+#if __has_include("face_colors.h")
+  #include "face_colors.h"
+#else
+void applyFaceColors(FaceMarionette &m) { m.useMoodColors(); }  // the built-in ones
 #endif
 
 TFT_eSPI tft;
@@ -58,6 +67,7 @@ void setup() {
   size.mouthWidth = 90;
   size.mouthHeight = 40;
   interactions.add(marionette).setSize(size);
+  applyFaceColors(marionette);
   if (!marionette.setModel(trained)) Serial.println("face_model.h does not fit this version");
 }
 

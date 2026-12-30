@@ -26,7 +26,7 @@ struct Puppet {
     s.eyeSpacing = 20;
     s.mouthWidth = 140;
     s.mouthHeight = 60;
-    list.add(m).setSize(s).setMoodTime(0).setPoseTimeout(65535);
+    list.add(m).setSize(s).setMoodTime(120).setPoseTimeout(65535).useMoodColors();
   }
 };
 static Puppet shown;
@@ -75,6 +75,12 @@ EMSCRIPTEN_KEEPALIVE void setPose() {
   for (int i = 0; i < FacePose::COUNT; i++) p.set(i, io[i]);
   shown.m.setPose(p);
 }
+// io: the 14 mood levels. Only the colour of the shown face follows them; its pose is set.
+EMSCRIPTEN_KEEPALIVE void setMoods() {
+  for (int i = 0; i < FaceModel::MOODS; i++) shown.m.setMood((eEmotions)(i + 1), io[i]);
+}
+EMSCRIPTEN_KEEPALIVE void setColor(int emotion, int rgb565) { shown.m.setMoodColor((eEmotions)emotion, (uint16_t)rgb565); }
+EMSCRIPTEN_KEEPALIVE int builtInColor(int emotion) { return expressionColor((eEmotions)emotion); }
 EMSCRIPTEN_KEEPALIVE void blink() { shown.face.blinkEyes(); }
 EMSCRIPTEN_KEEPALIVE float *weightBuffer(int hidden) {
   model = nullptr;

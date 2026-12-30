@@ -26,6 +26,8 @@ button[aria-pressed=true] { border-color:var(--accent); color:var(--accent) }
 .row label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .row output { text-align:right; font-variant-numeric:tabular-nums; color:var(--quiet); font-size:12px }
 .row.on label, .row.on output, #pose output { color:var(--accent) }
+#situation .mood { grid-template-columns:142px 1fr 38px 30px }
+input[type=color] { width:30px; height:22px; padding:0; border:1px solid var(--line); border-radius:4px; background:none; cursor:pointer }
 #pose .row, #poseHead { grid-template-columns:128px 1fr 38px 50px }
 #poseHead { display:grid; gap:8px; color:var(--quiet); font-size:12px; text-align:right; position:sticky; top:-12px; background:var(--panel); padding:6px 0; z-index:1 }
 #poseHead span:first-child { grid-column:3; color:var(--accent) }
@@ -56,6 +58,8 @@ input[type=range] { width:100%; accent-color:var(--accent); margin:0 }
     <h2>1. The situation</h2>
     <p>What the robot feels and senses.</p>
     <div class="bar"><button id="random">Random situation</button><button id="clear">Reset</button></div>
+    <div class="bar"><button id="saveColors">Save colors</button><button id="resetColors">Built-in colors</button>
+      <label class="check"><input type="checkbox" id="showColors" checked> Show colors</label></div>
     <div id="situation"></div>
   </section>
   <section class="middle">
@@ -102,7 +106,8 @@ const LABEL = {personX:'Person left / right', personY:'Person down / up', person
 const EYE_LABEL = ['Width','Height','Corner radius','Upper lid, outer','Upper lid, inner','Upper lid, all','Lower lid, outer','Lower lid, inner','Lower lid, all','Lower lid rounding'];
 const REST_LABEL = ['Look left / right','Look down / up','Eye spacing','Frown / smile','Mouth open','Mouth width','Mouth height'];
 const ONOFF = new Set(['personSeen','touched']);
-const STORE = 'robot-face-pose-tool';
+const STORE = 'robot-face-pose-tool', COLOR_STORE = STORE + '-colors';
+const EMOTIONS = ['Normal', ...INPUTS.slice(0, 14).map(n => n[0].toUpperCase() + n.slice(1))];
 const $ = id => document.getElementById(id);
 const cap = s => s[0].toUpperCase() + s.slice(1);
 
@@ -119,6 +124,29 @@ FaceEngine().then(E => {
   let x = new Array(NI).fill(0), base = rulesFor(x), pose = base.slice();  // base: the face the situation gives
   let examples = [], current = -1, view = 'mine', hasModel = false, unsaved = false;
   const xRows = [], pRows = [];
+
+  // Mood colors, as '#rrggbb'. They are kept apart from the examples and are not trained.
+  const hex565 = c => { const n = parseInt(c.slice(1), 16); return (n >> 8 & 0xF800) | (n >> 5 & 0x7E0) | (n >> 3 & 0x1F); };
+  const hexOf = c => '#' + [(c >> 11) * 255 / 31, (c >> 5 & 63) * 255 / 63, (c & 31) * 255 / 31].map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+  const BUILT_IN = EMOTIONS.map((_, e) => hexOf(E._builtInColor(e)));
+  const areColors = a => Array.isArray(a) && a.length === EMOTIONS.length && a.every(c => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c));
+  let colors = BUILT_IN.slice();
+  const wells = [];
+  try { const c = JSON.parse(localStorage.getItem(COLOR_STORE)); if (areColors(c)) colors = c; } catch (e) { /* nothing kept */ }
+  function showColors() {
+    const on = $('showColors').checked;
+    colors.forEach((c, e) => { wells[e].value = c; E._setColor(e, on ? hex565(c) : 0xFFFF); });
+  }
+  function setColors(c) {
+    colors = c;
+    try { localStorage.setItem(COLOR_STORE, JSON.stringify(colors)); } catch (e) { note('This browser cannot keep your colors. Press Save colors before closing.'); }
+    showColors();
+  }
+  function well(e) {
+    const w = document.createElement('input'); w.type = 'color'; w.title = EMOTIONS[e] + ' color'; w.setAttribute('aria-label', w.title);
+    w.addEventListener('input', () => { const c = colors.slice(); c[e] = w.value; $('showColors').checked = true; setColors(c); });
+    return wells[e] = w;
+  }
 
   function note(t) { $('note').textContent = t; }
   // With reset, the row also shows the value the situation gives, as a button that goes back to it.
@@ -139,9 +167,14 @@ FaceEngine().then(E => {
 
   const S = $('situation');
   INPUTS.forEach((n, i) => {
-    if (i === 0) head(S, 'Mood'); if (n === 'personX') head(S, 'Person'); if (n === 'touched') head(S, 'Touch');
+    if (i === 0) {
+      head(S, 'Mood');
+      const d = document.createElement('div'), l = document.createElement('span'), t = document.createElement('span');
+      d.className = 'row mood'; l.textContent = 'Normal'; d.append(l, t, document.createElement('span'), well(0)); S.append(d);
+    } if (n === 'personX') head(S, 'Person'); if (n === 'touched') head(S, 'Touch');
     if (n === 'shaking') head(S, 'Movement'); if (n === 'sound') head(S, 'Everything else');
     xRows[i] = row(S, i < MOODS ? cap(n) : LABEL[n], SIGNED.has(n) ? -1 : 0, 1, ONOFF.has(n) ? 1 : 0.05, v => { x[i] = v; situationChanged(); });
+    if (i < MOODS) { const d = xRows[i].label.parentElement; d.classList.add('mood'); d.append(well(i + 1)); }
   });
   const P = $('pose'), rightRows = [];
   const leftHead = head(P, 'Eyes');
@@ -163,7 +196,7 @@ FaceEngine().then(E => {
   function draw() {
     x.forEach((v, i) => xRows[i].set(v, v !== 0));
     for (let i = 0; i < NO - 1; i++) pRows[i].set(pose[i], changed(i) || (i < 10 && $('both').checked && changed(i + 10)), base[i]);
-    put(shown()); E._setPose();
+    put(shown()); E._setPose(); put(x); E._setMoods();
   }
   function setView(v) {
     view = v;
@@ -248,12 +281,25 @@ FaceEngine().then(E => {
   $('viewRules').addEventListener('click', () => { setView('rules'); draw(); });
   $('viewModel').addEventListener('click', () => { setView('model'); draw(); });
 
+  $('showColors').addEventListener('change', showColors);
+  $('resetColors').addEventListener('click', () => { if (colors.some((c, e) => c !== BUILT_IN[e]) && !confirm('Replace your colors with the built-in ones?')) return; setColors(BUILT_IN.slice()); });
+  function download(name, text, type) {
+    const a = document.createElement('a'), url = URL.createObjectURL(new Blob([text], { type }));
+    a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+  $('saveColors').addEventListener('click', () => {
+    download('face_colors.h', '#pragma once\n// Written by tools/face-model/pose_tool.html: the color of each mood (RGB565).\n#include <marionette/FaceMarionette.h>\n\n' +
+      'inline void applyFaceColors(FaceMarionette &m) {\n' +
+      colors.map((c, e) => '  m.setMoodColor(' + EMOTIONS[e] + ', 0x' + hex565(c).toString(16).toUpperCase().padStart(4, '0') + ');\n').join('') +
+      '  m.useMoodColors();\n}\n', 'text/plain');
+    note('Saved face_colors.h in your downloads. Copy it next to your sketch.');
+  });
+
   $('save').addEventListener('click', () => {
-    const data = { format: FORMAT, inputs: INPUTS, outputs: OUTPUTS, lo: LO, hi: HI,
+    const data = { format: FORMAT, inputs: INPUTS, outputs: OUTPUTS, lo: LO, hi: HI, colors,
       examples: examples.map(e => ({ inputs: e.inputs, pose: e.pose, rules: rulesFor(e.inputs).map(v => +v.toFixed(4)) })) };
     draw();
-    const a = document.createElement('a'), url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
-    a.href = url; a.download = 'face_examples.json'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+    download('face_examples.json', JSON.stringify(data), 'application/json');
     unsaved = false; list(); note('Saved ' + examples.length + ' examples as face_examples.json in your downloads.');
   });
   const numbers = (a, n) => Array.isArray(a) && a.length === n && a.every(Number.isFinite);
@@ -268,6 +314,7 @@ FaceEngine().then(E => {
       const have = new Set(examples.map(e => JSON.stringify(e))), fresh = good.filter(e => !have.has(JSON.stringify(e)));
       if (examples.length && fresh.length) unsaved = true;
       examples = examples.concat(fresh); keep(); list();
+      if (areColors(d.colors) && colors.every((c, e) => c === BUILT_IN[e])) setColors(d.colors);
       note('Added ' + fresh.length + ' examples from ' + f.name + '.');
     } catch (e) { note('Could not open ' + f.name + ': ' + e.message + '.'); }
   });
@@ -300,7 +347,7 @@ FaceEngine().then(E => {
     if (ms >= 10) { last = t; const p = E._frame(ms); image.data.set(E.HEAPU8.subarray(p, p + image.data.length)); ctx.putImageData(image, 0, 0); }
     requestAnimationFrame(loop);
   })(last);
-  start(x, null, -1);
+  showColors(); start(x, null, -1);
 }).catch(e => { $('note').textContent = 'The preview could not start: ' + e.message; });
 </script>
 </body>

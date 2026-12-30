@@ -152,6 +152,7 @@ public:
   void setBGColor(uint16_t color);
   void setMouthColor(uint16_t color);
   void setColorFadeTime(uint16_t ms) { _colorFadeMs = ms; }
+  uint16_t colorFadeTime() const { return _colorFadeMs; }
   bool colorFading() const;
 
   void setCrosshair(bool active);

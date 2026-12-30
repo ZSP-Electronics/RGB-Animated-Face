@@ -71,10 +71,14 @@ A small model can also learn your taste from examples. Make them in a browser wi
 `tools/face-model/pose_tool.html`, train with one command, and pass the result to
 `setModel()`; [tools/face-model](tools/face-model/README.md) has the steps.
 
+`marionette.useMoodColors()` colours the eyes and mouth by mood, mixing the colours as the
+moods mix; `setMoodColor(Happy, RGB565(255, 216, 61))` changes one. Leave out `EmotionColor`
+then.
+
 When poses stop coming for `setPoseTimeout()` (500 ms), the face goes back to its moods.
 `moodPose(Happy)` is the hand-made pose behind a mood, to change to taste. The marionette
 sets the eyes' size, lids and spacing, the face's offset and the mouth itself, so leave out
-interactions that set expressions; blinks, colours, shakes and tears still work. See
+interactions that set expressions; blinks, shakes and tears still work. See
 `examples/FaceMarionette`.
 
 ### Shaking and tears

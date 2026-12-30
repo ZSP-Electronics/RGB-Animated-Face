@@ -61,6 +61,14 @@ In the pose tool, press **Open trained model** and pick `face_model.json`. Try r
 and switch between **Rules** and **Trained model**. Where the model is wrong, press **Start from
 model**, fix the face, save the example and train again. This is the quickest way to improve it.
 
+## Colors
+
+The face takes the color of its mood, and mixed moods mix their colors. Colors are not
+trained: click the color next to a mood in the pose tool to change it, then press **Save
+colors**. Copy the `face_colors.h` you get next to your sketch. `examples/FaceMarionette` uses
+it when it is there; in your own sketch, include it and call `applyFaceColors(marionette)` in
+`setup()`.
+
 ## 4. Put it on the robot
 
 Copy `face_model.h` next to your sketch. `examples/FaceMarionette` uses it when it is there.

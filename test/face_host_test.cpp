@@ -89,6 +89,14 @@ static int g_failed = 0;
         }                                                                \
     } while (0)
 
+// The same without counting each pass, for checks inside long loops.
+#define CHECK_QUIET(...)           \
+    do                             \
+    {                              \
+        if (!(__VA_ARGS__))        \
+            CHECK(!#__VA_ARGS__);  \
+    } while (0)
+
 static const int SCR_W = 480, SCR_H = 480;
 static const int EYE_W = 130, EYE_H = 160;
 static const int FRAME_MS = 46; // a UI frame that presents: two vsyncs at 12 MHz
@@ -1827,8 +1835,61 @@ static void testFaceModel()
     CHECK(!f.m.setModel(&wrong));
 }
 
+static void testMoodColors()
+{
+    g_millis = 0;
+    PuppetFace f;
+    f.setEyeColor(GREEN);
+    f.m.setMood(Angry, 1);
+    f.run(3000);
+    CHECK(f.eyeColor(LEFT).c0 == GREEN); // off until asked for
+
+    f.m.setMoodColor(Angry, RED).setMoodColor(Sad, BLUE).useMoodColors();
+    f.run(40);
+    CHECK(f.eyeColor(LEFT).isSolid() && f.eyeColor(LEFT).c0 == RED && f.eyeColor(RIGHT).c0 == RED);
+    const std::vector<color_t> px = f.draw();
+    int mouth = 0;
+    for (int i = SCR_W * 250; i < SCR_W * SCR_H; i++)
+    {
+        CHECK_QUIET(px[i] == BLACK || px[i] == RED);
+        mouth += px[i] == RED;
+    }
+    CHECK(mouth > 500);
+
+    f.m.setMood(Sad, 1); // shared: half red, half blue
+    f.run(3000);
+    CHECK(f.m.color() == RGB565(128, 0, 128) && f.eyeColor(LEFT).c0 == f.m.color());
+    f.m.clearMoods().setMood(Sad, 0.5f); // half of the way from white
+    f.run(3000);
+    CHECK(f.m.color() == (16 << 11 | 32 << 5 | 31));
+
+    // It keeps up with the mood, with no big step, and leaves the face's own fade time alone.
+    f.m.setOnlyMood(Angry);
+    int last = f.eyeColor(LEFT).c0 >> 5 & 0x3F, step = 0;
+    for (int i = 0; i < 100; i++)
+    {
+        f.run(10, 10);
+        CHECK_QUIET(f.eyeColor(LEFT).c0 == f.m.color());
+        const int g = f.eyeColor(LEFT).c0 >> 5 & 0x3F;
+        if (abs(g - last) > step) step = abs(g - last);
+        last = g;
+    }
+    CHECK(step <= 3 && last <= 2 && f.colorFadeTime() == 300);
+
+    f.m.setPose(FacePose()); // the moods still colour a pose from outside
+    f.run(100);
+    CHECK(f.m.posed() && f.eyeColor(LEFT).c0 == f.m.color());
+    f.m.useMoodColors(false);
+    f.setEyeColor(GREEN);
+    f.run(1000);
+    CHECK(f.eyeColor(LEFT).c0 == GREEN);
+    f.m.setMoodColor((eEmotions)99, 1);
+    CHECK(f.m.moodColor(Angry) == RED);
+}
+
 int main()
 {
+    testMoodColors();
     testFaceModel();
     testMarionetteMoods();
     testMarionettePoses();

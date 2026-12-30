@@ -35,8 +35,8 @@
 //
 // It sets the eyes' size, spacing and lids, the face's offset and the mouth every frame, so
 // it must be the only thing that does. Add it last, and leave out interactions that set
-// expressions (they are undone the same frame). Blinks, colours, shakes and tears stay free
-// to use.
+// expressions (they are undone the same frame). Blinks, shakes and tears stay free to use, and
+// so do colours unless useMoodColors() is on.
 //
 // RTOS: like any interaction's inputs, from a task other than the face's call these inside
 // interactions.write([&] { marionette.setPose(pose); }).
@@ -57,6 +57,7 @@ public:
   FaceMarionette() {
     for (int e = 0; e < EMOTIONS_COUNT; e++) {
       _poses[e] = expressionPose((eEmotions)e);
+      _colors[e] = expressionColor((eEmotions)e);
       _target[e] = _level[e] = 0;
     }
   }
@@ -89,6 +90,34 @@ public:
   }
   // The pose a mood stands for, to change to taste.
   FacePose &moodPose(eEmotions e) { return _poses[known(e) ? e : Normal]; }
+
+  // Colour the eyes and mouth by mood. Moods mix their colours the way they mix their poses,
+  // and what is left below 1 is Normal's colour. It follows the moods during a setPose() too.
+  // Off to start with; switched off again, the face keeps the colour it has.
+  FaceMarionette &useMoodColors(bool on = true) {
+    _colorsOn = on;
+    return *this;
+  }
+  // The colour (RGB565) of a mood, Normal included.
+  FaceMarionette &setMoodColor(eEmotions e, uint16_t color) {
+    if (known(e)) _colors[e] = color;
+    return *this;
+  }
+  uint16_t moodColor(eEmotions e) const { return _colors[known(e) ? e : Normal]; }
+  // The moods' colours mixed, as they are now.
+  uint16_t color() const {
+    const float share = moodShare();
+    float c[3];
+    split(_colors[Normal], c);
+    const float base[3] = {c[0], c[1], c[2]};
+    for (int e = 0; e < EMOTIONS_COUNT; e++) {
+      if (e == Normal || _level[e] <= 0) continue;
+      float m[3];
+      split(_colors[e], m);
+      for (int i = 0; i < 3; i++) c[i] += _level[e] * share * (m[i] - base[i]);
+    }
+    return (uint16_t)((int)lroundf(c[0]) << 11 | (int)lroundf(c[1]) << 5 | (int)lroundf(c[2]));
+  }
 
   // Where to look with moods, -1..1: right and up are positive. A setPose() pose has its own.
   FaceMarionette &lookAt(float x, float y) {
@@ -157,6 +186,7 @@ protected:
     if (!_posed && _net) _net->correct(_level, _in, p);  // a bad result leaves p as it was
     if (_speech > p.mouthOpen) p.mouthOpen = _speech;
     apply(p);
+    if (_colorsOn) applyColor(color());
     _now_pose = p;
   }
 
@@ -176,13 +206,33 @@ private:
     }
   }
 
+  // What each level counts for: less when they add up to more than 1. Normal has a level too:
+  // asked for next to other moods, it takes its share.
+  float moodShare() const {
+    float sum = 0;
+    for (float l : _level) sum += l;
+    return sum > 1 ? 1 / sum : 1;
+  }
+
+  static void split(uint16_t c, float *rgb) {
+    rgb[0] = (float)(c >> 11);
+    rgb[1] = (float)(c >> 5 & 0x3F);
+    rgb[2] = (float)(c & 0x1F);
+  }
+
+  // At once: the moods ease already, and a fade restarted every frame would trail behind.
+  void applyColor(uint16_t c) {
+    RGBroboFace &f = face();
+    const uint16_t fade = f.colorFadeTime();
+    f.setColorFadeTime(0);
+    f.setEyeColor(c);
+    f.setMouthColor(c);
+    f.setColorFadeTime(fade);
+  }
+
   // Normal, moved toward each mood's pose by that mood's share.
   FacePose blend() const {
-    float sum = 0;
-    for (int e = 0; e < EMOTIONS_COUNT; e++)
-      if (e != Normal) sum += _level[e];
-    // Normal has a level too: asked for next to other moods, it takes its share.
-    const float share = sum + _level[Normal] > 1 ? 1 / (sum + _level[Normal]) : 1;
+    const float share = moodShare();
     FacePose p = _poses[Normal];
     for (int e = 0; e < EMOTIONS_COUNT; e++) {
       if (e == Normal || _level[e] <= 0) continue;
@@ -224,6 +274,8 @@ private:
 
   FaceSize _size;
   FacePose _poses[EMOTIONS_COUNT];
+  uint16_t _colors[EMOTIONS_COUNT];
+  bool _colorsOn = false;
   float _target[EMOTIONS_COUNT];
   float _level[EMOTIONS_COUNT];
   uint16_t _moodMs = 300;

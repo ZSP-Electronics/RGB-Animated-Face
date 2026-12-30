@@ -156,4 +156,25 @@ inline FacePose expressionPose(eEmotions emotion) {
   return p;
 }
 
+// The colour for each expression (RGB565), all bright enough to read on black.
+inline uint16_t expressionColor(eEmotions emotion) {
+  switch (emotion) {
+    case Happy: return RGB565(255, 216, 61);      // yellow
+    case Excited: return RGB565(255, 154, 31);    // orange
+    case Surprised: return RGB565(127, 233, 255); // pale cyan
+    case Focused: return RGB565(64, 200, 224);    // teal
+    case Annoyed: return RGB565(255, 138, 92);    // coral
+    case Skeptic: return RGB565(201, 184, 255);   // lavender
+    case Angry: return RGB565(255, 59, 48);       // red
+    case Furious: return RGB565(255, 0, 0);       // pure red
+    case Disgust: return RGB565(123, 214, 75);    // green
+    case Sad: return RGB565(77, 141, 255);        // blue
+    case Worried: return RGB565(169, 180, 194);   // grey
+    case Confused: return RGB565(213, 155, 255);  // violet
+    case Tired: return RGB565(143, 163, 217);     // dull blue
+    case Sleep: return RGB565(85, 102, 170);      // dark blue
+    default: return RGB565(255, 255, 255);        // Normal: white
+  }
+}
+
 #endif
