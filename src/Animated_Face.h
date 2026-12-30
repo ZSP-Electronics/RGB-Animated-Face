@@ -67,8 +67,9 @@ struct gridPoint {
 // into the eye; x is measured from the eye's left side. Drawn as one filled polygon: the
 // union of
 //   - a band: depth `height` across the whole eye, its inner corners rounded by `radius`
-//   - a slant: the triangle (0, y1) (width, y2) (x3, y3), filled from the edge in.
-//     y1 = y2 = 0 with the apex at one side gives a slanted lid (angry, sad).
+//   - a slant: everything from the edge to the line (0, y1) - (width, y2), and to the peak
+//     (x3, y3) where it reaches deeper. y1 and y2 alone (x3 = y3 = 0) give a straight slanted
+//     lid (angry, sad), which stays straight while it eases from one slant to another.
 // All zero: no lid.
 struct eyelid {
   int y1;
@@ -197,11 +198,13 @@ public:
   void setMouthHeight(int sizeY);
   void setMouthPadding(int padding);
   // How far open the mouth is, 0 (closed line) .. 255 (fully open). Drive it from the audio
-  // level while speaking; the face eases toward it. Only affects the neutral mouth shape.
+  // level while speaking; the face eases toward it. Works with the neutral mouth shape and
+  // with every setMouthCurve(), not with the other shapes.
   void setMouthOpen(uint8_t level) { _mouthOpen = level; }
   // RGBroboFace::setEyeExpression() picks one for each expression; call this after it to
   // override that choice.
   void setMouthShape(MouthShape shape) {
+    _mouthCurved = false;
     mouth_happy = shape == MouthShape::Smile;
     mouth_sad = shape == MouthShape::Frown;
     mouth_surprised = shape == MouthShape::Surprised;
@@ -210,6 +213,14 @@ public:
   MouthShape mouthShape() const {
     return mouth_happy ? MouthShape::Smile : mouth_sad ? MouthShape::Frown : mouth_surprised ? MouthShape::Surprised : MouthShape::Neutral;
   }
+
+  // A mouth bent by any amount instead of one of the four shapes: -1 (frown) through 0
+  // (straight) to 1 (smile). The face eases toward it, and setMouthOpen() opens it at any
+  // curve. It replaces the shape until the next setMouthShape() or expression, so call it
+  // after setEyeExpression().
+  void setMouthCurve(float curve);
+  bool mouthCurved() const { return _mouthCurved; }  // setMouthCurve() is in charge
+  float mouthCurve() const { return _mouthCurveNext / 1000.0f; }  // the last one asked for
 
   //*********************************************************************************************
   //  EYE QUERIES AND ACTIONS (face coordinates: 0, 0 is the top-left of the face's area)
@@ -226,6 +237,20 @@ public:
   void blinkEyes(bool left = true, bool right = true) { blink(left, right); }  // close, then reopen
   void closeEyes(bool left = true, bool right = true) { close(left, right); }  // shut until openEyes()
   void openEyes(bool left = true, bool right = true) { open(left, right); }
+
+  // One eyelid, for control finer than an expression. eye is LEFT or RIGHT, lid is TOP or
+  // BOTTOM; the face eases toward it. Depths are 0..1 of the eye's open height (values
+  // outside are clamped):
+  //   outer, inner   how far the lid reaches in at the eye's outer and inner corner, joined
+  //                  by a straight edge. Inner is the side toward the other eye, so the same
+  //                  numbers on both eyes make a symmetrical face.
+  //   cover          how far it reaches in along its whole width; the deeper of the two shows
+  //   rounding       rounds the ends of cover, in multiples of the eye's corner radius
+  // Set the eye's size first: the depths are worked out from it when this is called. An
+  // expression set later replaces the lids; Surprised hides them until the next expression.
+  //   face.setEyelid(LEFT, TOP, 0, 0.5f);    // angry: slanted down toward the middle
+  //   face.setEyelid(RIGHT, TOP, 0, 0.5f);
+  void setEyelid(int eye, int lid, float outer, float inner, float cover = 0, float rounding = 0);
 
   //*********************************************************************************************
   //  SHAKING AND TEARS
@@ -283,6 +308,7 @@ private:
   int easeTo(Ease &e, int current, int target, float omega);
   Ease _ease[2][17];  // per eye: width, height, distX, distY, radius, then 6 values for each lid
   Ease _easeSurprise;
+  Ease _easeCurve, _easeCurveOpen;
   unsigned long _lastStepMs = 0;
   float _stepDt = 20.0f;     // ms since the previous step, clamped to 1..60
   float _stepAlpha = 0.25f;  // 1 - _cur_value^(dt/20): the old per-frame blend, at any dt
@@ -296,6 +322,7 @@ private:
   
   void renderEyes(FaceCanvas &c, int ox, int oy);
   void renderMouth(FaceCanvas &c, int ox, int oy);
+  void renderCurvedMouth(FaceCanvas &c, int ox, int oy);
   void renderCrosshairs(FaceCanvas &c, int ox, int oy);
   // One eyelid (see struct eyelid) as a single polygon; x, y is the eye's top-left on screen.
   void renderLid(FaceCanvas &c, const eyes &e, int side, int x, int y, uint16_t bg);   
@@ -311,7 +338,7 @@ private:
 
   // Everything render() reads for one part of the face, to tell whether it changed.
   static constexpr int EYE_SNAP = 28;
-  static constexpr int MOUTH_SNAP = 12;
+  static constexpr int MOUTH_SNAP = 15;
   void snapEye(int side, int *out) const;
   void snapMouth(int *out) const;
   int _snapEye[2][EYE_SNAP];
@@ -457,6 +484,11 @@ private:
   int bottomMouthLip = 0;
   int bottomMouthLipNext = 0;
 
+  // setMouthCurve(), in thousandths so it eases smoothly
+  bool _mouthCurved = false;
+  int _mouthCurve = 0, _mouthCurveNext = 0;  // -1000 .. 1000
+  int _mouthCurveOpen = 0;                   // 0 .. 1000, follows _mouthOpen
+
   int surprisedPadding = 0;
   int surprisedPaddingNext = 0;
 
@@ -510,12 +542,25 @@ protected:
   uint16_t _FakebgColor = RED;
   bool _fps = false;
   uint32_t _lastFps = 0;
-  eyes _eyes[6];  //Create default structure for eyes
+  eyes _eyes[6] = {};  //Create default structure for eyes
+
+  // The eye is shut or on its way there: its target height is pinned to 1 until it reopens.
+  bool eyeClosing(int side) const {
+    return _eyes[side].blinking && _eyes[side == LEFT ? LEFT_NEXT : RIGHT_NEXT].height <= 1;
+  }
+  // The size the eye is heading for when open. Lid depths are worked out from it, never from
+  // the size right now, which is only a sliver during a blink.
+  int openEyeWidth(int side) const { return _eyes[side == LEFT ? LEFT_NEXT : RIGHT_NEXT].width; }
+  int openEyeRadius(int side) const { return _eyes[side == LEFT ? LEFT_NEXT : RIGHT_NEXT].radius; }
+  int openEyeHeight(int side) const {
+    const int def = side == LEFT ? LEFT_DEFAULT : RIGHT_DEFAULT, next = side == LEFT ? LEFT_NEXT : RIGHT_NEXT;
+    return _eyes[eyeClosing(side) ? def : next].height + _eyes[side].heightOffset;
+  }
 
   void setSurpriseEmotion(bool active) {
     surprise = active;
     if (active)
-      surprisedEyePaddingNext = _eyes[LEFT].height / 4;
+      surprisedEyePaddingNext = openEyeHeight(LEFT) / 4;
     else
       surprisedEyePaddingNext = 0;
   }

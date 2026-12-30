@@ -1408,8 +1408,237 @@ static void testGradientEyes()
     CHECK(at(cx, y + 3) == WHITE && at(cx, y + h - 4) == WHITE);
 }
 
+// Reaches the protected eye state, for what the public API does not report.
+struct OpenFace : RGBroboFace
+{
+    OpenFace()
+    {
+        begin(SCR_W, SCR_H);
+        setEyeWidth(EYE_W);
+        setEyeHeight(EYE_H);
+        setEyeBorderradius(40);
+        setEyeSpacebetween(20);
+    }
+    const eyelid &lid(int eye, int side) const { return _eyes[eye].lids[side]; }
+    int height(int eye) const { return _eyes[eye].height; }
+    void run(int ms, int step = 20)
+    {
+        for (int t = 0; t < ms; t += step)
+        {
+            g_millis += step;
+            tick();
+        }
+    }
+    std::vector<color_t> draw()
+    {
+        std::vector<color_t> px(SCR_W * SCR_H);
+        Canvas c(px.data(), SCR_W, SCR_H);
+        ZgfxCanvas fc(c);
+        render(fc);
+        return px;
+    }
+    // Background rows above the lit part of an eye, u px from its left side.
+    int gapAbove(const std::vector<color_t> &px, int eye, int u) const
+    {
+        const FaceRect b = eyeBounds(eye);
+        int d = 0;
+        while (d < b.h && px[(b.y + d) * SCR_W + b.x + u] == BLACK) d++;
+        return d;
+    }
+};
+
+// Setting the eyes' height, even every frame, must not reopen an eye that is closing.
+static void testHeightDuringBlink()
+{
+    g_millis = 0;
+    OpenFace f;
+    f.run(1000);
+    f.closeEyes(true, false);
+    for (int i = 0; i < 30; i++)
+    {
+        f.setEyeHeight(EYE_H);
+        f.run(20);
+    }
+    CHECK(f.height(LEFT) == 1 && f.height(RIGHT) == EYE_H);
+    f.setEyeHeight(120, 140); // shut: the new height is the one it reopens to
+    f.run(500);
+    CHECK(f.height(LEFT) == 1 && f.height(RIGHT) == 140);
+    f.openEyes();
+    f.run(1000);
+    CHECK(f.height(LEFT) == 120 && f.height(RIGHT) == 140);
+
+    f.blinkEyes(); // a whole blink with the height written every frame
+    int low = EYE_H;
+    for (int i = 0; i < 50; i++)
+    {
+        f.setEyeHeight(EYE_H);
+        f.run(20);
+        if (f.height(LEFT) < low) low = f.height(LEFT);
+    }
+    CHECK(low < 20 && f.height(LEFT) == EYE_H);
+}
+
+// An expression chosen mid-blink ends up exactly as one chosen with the eyes open.
+static void testExpressionDuringBlink()
+{
+    for (int e = 0; e < EMOTIONS_COUNT; e++)
+    {
+        g_millis = 0;
+        OpenFace a, b;
+        a.run(1000);
+        a.setEyeExpression((eEmotions)e);
+        a.run(2000);
+        b.run(1000);
+        b.blinkEyes();
+        b.run(80);
+        CHECK(b.height(LEFT) < EYE_H / 2);
+        b.setEyeExpression((eEmotions)e);
+        b.run(2000);
+        CHECK(a.draw() == b.draw());
+    }
+}
+
+// A slant that turns round (Angry to Sad and back) stays a straight edge on the way: the
+// middle of the lid is never deeper than its deeper end.
+static void testSlantStaysStraight()
+{
+    g_millis = 0;
+    OpenFace f;
+    f.setEyeBorderradius(0);
+    f.setEyeExpression(Angry);
+    f.run(2000);
+    const eEmotions next[] = {Sad, Angry, Normal, Sad, Disgust, Worried, Furious};
+    for (eEmotions e : next)
+    {
+        f.setEyeExpression(e);
+        for (int i = 0; i < 60; i++)
+        {
+            f.run(10, 10);
+            const std::vector<color_t> px = f.draw();
+            for (int eye = LEFT; eye <= RIGHT; eye++)
+            {
+                const int l = f.gapAbove(px, eye, 2), m = f.gapAbove(px, eye, EYE_W / 2), r = f.gapAbove(px, eye, EYE_W - 3);
+                CHECK(abs(2 * m - (l + r)) <= 4);
+            }
+        }
+    }
+}
+
+static void testSetEyelid()
+{
+    g_millis = 0;
+    OpenFace a, b;
+    a.setEyeExpression(Angry);
+    b.setEyelid(LEFT, TOP, 0, 0.5f);
+    b.setEyelid(RIGHT, TOP, 0, 0.5f);
+    a.run(2000);
+    b.run(2000);
+    CHECK(a.draw() == b.draw()); // inner is the nose side on both eyes
+
+    a.setEyeExpression(Excited);
+    b.setEyelid(LEFT, TOP, 0, 0);
+    b.setEyelid(RIGHT, TOP, 0, 0);
+    b.setEyelid(LEFT, BOTTOM, 0, 0, 0.5f, 2);
+    b.setEyelid(RIGHT, BOTTOM, 0, 0, 0.5f, 2);
+    a.run(2000);
+    b.run(2000);
+    CHECK(a.draw() == b.draw());
+
+    b.setEyelid(LEFT, TOP, -3, NAN, 7, INFINITY); // clamped
+    b.setEyelid(2, TOP, 1, 1, 1);                 // no such eye or lid: ignored
+    b.setEyelid(LEFT, 2, 1, 1, 1);
+    b.run(2000);
+    CHECK(b.lid(LEFT, TOP).y1 == 0 && b.lid(LEFT, TOP).y2 == 0 && b.lid(LEFT, TOP).height == EYE_H);
+    CHECK(b.lid(RIGHT, TOP).height == 0);
+    b.draw();
+}
+
+static void testMouthCurve()
+{
+    g_millis = 0;
+    OpenFace f;
+    f.addMouth(true, 40);
+    f.setMouthWidth(140);
+    f.setMouthHeight(60);
+    f.run(2000);
+    const std::vector<color_t> shape = f.draw();
+    CHECK(!f.mouthCurved());
+
+    // The lit rows of the mouth in one column, u px from its middle. The eyes end at y = 240.
+    auto rows = [&](int u, int &y0, int &y1) {
+        const std::vector<color_t> px = f.draw();
+        y0 = y1 = -1;
+        for (int y = 250; y < SCR_H; y++)
+            if (px[y * SCR_W + SCR_W / 2 + u] != BLACK)
+            {
+                if (y0 < 0) y0 = y;
+                y1 = y;
+            }
+    };
+    int c0, c1, e0, e1, last = 1000;
+    for (int i = -4; i <= 4; i++) // the ends rise steadily against the middle, frown to smile
+    {
+        f.setMouthCurve(i / 4.0f);
+        f.run(1500);
+        rows(0, c0, c1);
+        rows(60, e0, e1);
+        CHECK(c0 > 0 && e0 > 0 && e0 - c0 < last);
+        CHECK(i < 0 ? e0 > c0 : i > 0 ? e0 < c0 : abs(e0 - c0) <= 2);
+        last = e0 - c0;
+    }
+    CHECK(f.mouthCurved() && f.mouthCurve() == 1.0f);
+
+    const int thin = c1 - c0; // a smile opens too
+    f.setMouthOpen(255);
+    f.run(1500);
+    rows(0, c0, c1);
+    CHECK(thin <= 14 && c1 - c0 >= 55);
+
+    f.setMouthCurve(-9);
+    CHECK(f.mouthCurve() == -1.0f);
+    f.setMouthCurve(NAN);
+    CHECK(f.mouthCurve() == 0.0f);
+
+    // Repainting only the dirty areas gives the same picture as repainting everything.
+    std::vector<color_t> px = f.draw();
+    FaceRect d[Animated_Face::MAX_DIRTY];
+    f.takeDirty(d);
+    px = f.draw();
+    srand(3);
+    for (int i = 0; i < 400; i++)
+    {
+        if (i % 10 == 0)
+        {
+            f.setMouthCurve((rand() % 201 - 100) / 100.0f);
+            f.setMouthOpen(rand() % 256);
+        }
+        if (i % 97 == 96) f.setMouthShape((MouthShape)(rand() % 4));
+        f.run(20);
+        const uint8_t n = f.takeDirty(d);
+        for (uint8_t k = 0; k < n; k++)
+        {
+            Canvas c(px.data(), SCR_W, SCR_H);
+            c.setClip(toZgfx(d[k]));
+            ZgfxCanvas fc(c);
+            f.render(fc);
+        }
+        CHECK(px == f.draw());
+    }
+
+    f.setMouthOpen(0); // back to a shape: as if the curve had never been there
+    f.setMouthCurve(1);
+    f.setMouthShape(MouthShape::Neutral);
+    f.run(2000);
+    CHECK(!f.mouthCurved() && f.draw() == shape);
+}
+
 int main()
 {
+    testHeightDuringBlink();
+    testExpressionDuringBlink();
+    testSlantStaysStraight();
+    testSetEyelid();
+    testMouthCurve();
     testSpriteAdapter();
     testStillFaceSize();
     testDoubleBufferedAnimation();

@@ -241,20 +241,13 @@ void Animated_Face::setEyeWidth(int leftEye, int rightEye) {
 }
 
 void Animated_Face::setEyeHeight(int both) {
-  _eyes[LEFT_NEXT].height = both;
-  _eyes[RIGHT_NEXT].height = both;
-  _eyes[LEFT_DEFAULT].height = both;
-  _eyes[RIGHT_DEFAULT].height = both;
-
-  if (!setup_complete) {
-    _eyes[LEFT].height = both;
-    _eyes[RIGHT].height = both;
-  }
+  setEyeHeight(both, both);
 }
 
 void Animated_Face::setEyeHeight(int leftEye, int rightEye) {
-  _eyes[LEFT_NEXT].height = leftEye;
-  _eyes[RIGHT_NEXT].height = rightEye;
+  // A shut or closing eye stays that way; it reopens to the new height.
+  if (!eyeClosing(LEFT)) _eyes[LEFT_NEXT].height = leftEye;
+  if (!eyeClosing(RIGHT)) _eyes[RIGHT_NEXT].height = rightEye;
   _eyes[LEFT_DEFAULT].height = leftEye;
   _eyes[RIGHT_DEFAULT].height = rightEye;
 
@@ -455,8 +448,8 @@ void Animated_Face::setPosition(cardinal_direction direction) {
   // A blink in progress has NEXT.height pinned to 1. Moving the face must not overwrite it,
   // or the eye springs back open mid-blink (a visible flicker whenever the idle move and the
   // autoblinker overlap).
-  const bool leftClosing = _eyes[LEFT].blinking && _eyes[LEFT_NEXT].height <= 1;
-  const bool rightClosing = _eyes[RIGHT].blinking && _eyes[RIGHT_NEXT].height <= 1;
+  const bool leftClosing = eyeClosing(LEFT);
+  const bool rightClosing = eyeClosing(RIGHT);
 
   switch (direction) {
     case N:
@@ -568,6 +561,13 @@ void Animated_Face::setMouthHeight(int sizeY) {
 void Animated_Face::setMouthPadding(int padding) {
   mouthPaddingNext = padding;
   mouthPaddingDefault = padding;
+}
+
+void Animated_Face::setMouthCurve(float curve) {
+  if (!(curve >= -1.0f)) curve = curve < -1.0f ? -1.0f : 0.0f;  // NaN: straight
+  if (curve > 1.0f) curve = 1.0f;
+  _mouthCurveNext = (int)lroundf(curve * 1000.0f);
+  _mouthCurved = true;
 }
 
 //*********************************************************************************************
@@ -795,6 +795,9 @@ void Animated_Face::stepMouth() {
   approach(surprisedPadding, surprisedPaddingNext);
   approach(topMouthLip, topMouthLipNext);
   approach(bottomMouthLip, bottomMouthLipNext);
+
+  _mouthCurve = easeTo(_easeCurve, _mouthCurve, _mouthCurveNext, 20.0f);
+  _mouthCurveOpen = easeTo(_easeCurveOpen, _mouthCurveOpen, _mouthOpen * 1000 / 255, 30.0f);
 }
 
 //*********************************************************************************************
@@ -818,6 +821,17 @@ void Animated_Face::set_eye_lid_position(bool eye, bool side, int y1, int y2, in
   }
 }
 
+void Animated_Face::setEyelid(int eye, int lid, float outer, float inner, float cover, float rounding) {
+  if ((eye != LEFT && eye != RIGHT) || (lid != TOP && lid != BOTTOM))
+    return;
+  const int h = openEyeHeight(eye);
+  auto depth = [h](float v) -> int { return !(v > 0.0f) ? 0 : v > 1.0f ? h : (int)lroundf(v * h); };  // NaN: 0
+  const int o = depth(outer), i = depth(inner);
+  // More rounding than half the cover changes nothing, so h is limit enough.
+  const float r = rounding * openEyeRadius(eye);
+  const int round = !(r > 0.0f) ? 0 : r > h ? h : (int)lroundf(r);
+  set_eye_lid_position(eye == RIGHT, lid == BOTTOM, eye == LEFT ? o : i, eye == LEFT ? i : o, 0, 0, depth(cover), round);
+}
 
 void Animated_Face::setCrosshair(bool active) {
   cross_hair = active;
@@ -906,8 +920,9 @@ void Animated_Face::renderLid(FaceCanvas &c, const eyes &e, int side, int x, int
   int r = l.radius < 0 ? 0 : l.radius;
   const int rMax = ((w + 2) < H ? (w + 2) : H) / 2;
   if (r > rMax) r = rMax;
-  // Slant: only a triangle with area counts (all zero = no slant).
-  const bool slant = (long)w * (l.y3 - l.y1) - (long)l.x3 * (l.y2 - l.y1) != 0;
+  // Slant: a straight edge between the corners, with a peak only where y3 is set.
+  const bool peak = l.y3 > 0;
+  const bool slant = peak || l.y1 > 0 || l.y2 > 0;
   const int x3 = l.x3 < 0 ? 0 : l.x3 > w ? w : l.x3;
 
   // How far a corner arc of radius r is from the band's straight edge, uu px in from its end.
@@ -924,6 +939,7 @@ void Animated_Face::renderLid(FaceCanvas &c, const eyes &e, int side, int x, int
     if (!slant) return 0.0f;
     const int uc = u < 0 ? 0 : u > w ? w : u;
     const float base = lerp((float)l.y1, (float)l.y2, (float)uc / w);
+    if (!peak) return base > 0 ? base : 0.0f;
     float apex;
     if (uc <= x3) apex = x3 == 0 ? (float)l.y3 : lerp((float)l.y1, (float)l.y3, (float)uc / x3);
     else apex = x3 == w ? (float)l.y3 : lerp((float)l.y3, (float)l.y2, (float)(uc - x3) / (w - x3));
@@ -940,7 +956,7 @@ void Animated_Face::renderLid(FaceCanvas &c, const eyes &e, int side, int x, int
   };
   addU(-1);
   addU(0);
-  addU(x3);
+  if (peak) addU(x3);
   addU(w);
   addU(w + 1);
   if (r > 0) {
@@ -954,11 +970,13 @@ void Animated_Face::renderLid(FaceCanvas &c, const eyes &e, int side, int x, int
     const float ps[3][4] = {{0, (float)l.y1, (float)x3, (float)l.y3},
                             {(float)x3, (float)l.y3, (float)w, (float)l.y2},
                             {0, (float)l.y1, (float)w, (float)l.y2}};
-    for (const auto &p : ps)
+    for (int k = peak ? 0 : 2; k < 3; k++) {
+      const float *p = ps[k];
       if (p[3] != p[1] && p[2] != p[0]) {
         const float t = ((float)H - p[1]) / (p[3] - p[1]);
         if (t > 0 && t < 1) addU(lerp(p[0], p[2], t));
       }
+    }
   }
   for (int i = 1; i < nu; i++)  // sort, then drop repeats
     for (int j = i; j > 0 && us[j - 1] > us[j]; j--) {
@@ -1010,7 +1028,43 @@ void Animated_Face::renderLid(FaceCanvas &c, const eyes &e, int side, int x, int
     c.fillPolygon(pts, n, bg);
 }
 
+// The mouth of setMouthCurve(): one polygon around a bent centre line. Closed it is a line a
+// fifth of the mouth's height thick with rounded ends; opening it adds an ellipse up to the
+// full height. The curve lifts the ends and lowers the middle (or the reverse) by up to a
+// quarter of the height each, so nothing goes further than that outside the mouth's box.
+void Animated_Face::renderCurvedMouth(FaceCanvas &c, int ox, int oy) {
+  const float hw = mouthWidth / 2.0f, H = (float)mouthHeight;
+  if (mouthWidth < 2 || mouthHeight < 1)
+    return;
+  const float cx = ox + mouthLx, cy = oy + mouthLy + H / 2;
+  const float bend = _mouthCurve / 1000.0f * H / 4;
+  const float line = H / 10 > 1.0f ? H / 10 : 1.0f;  // half its thickness
+  const float open = _mouthCurveOpen / 1000.0f * (H / 2 - line);
+  const float cap = line < hw ? line : hw;  // length of the rounded end
+
+  static constexpr int N = 23;  // points along each lip: 2 * N <= MAX_POLY
+  static_assert(2 * N <= FaceCanvas::MAX_POLY, "too many points for one polygon");
+  FacePoint pts[2 * N];
+  for (int i = 0; i < N; i++) {
+    const float u = -cosf(3.14159265f * i / (N - 1));  // -1 .. 1, closer together at the ends
+    const float mid = cy + bend * (1.0f - 2.0f * u * u);
+    const float e = 1.0f - u * u;
+    const float ellipse = e > 0 ? sqrtf(e) : 0.0f;
+    const float in = (1.0f - fabsf(u)) * hw / cap;  // 0 at the tip, 1 where the rounding ends
+    const float lip = in >= 1.0f ? line : line * sqrtf(in * (2.0f - in));
+    const float half = lip + (open > 0 ? open * ellipse : 0.0f);
+    const int16_t x = (int16_t)lroundf(cx + u * hw);
+    pts[i] = FacePoint{x, (int16_t)lroundf(mid - half)};
+    pts[2 * N - 1 - i] = FacePoint{x, (int16_t)lroundf(mid + half)};
+  }
+  c.fillPolygon(pts, 2 * N, _mouthColor);
+}
+
 void Animated_Face::renderMouth(FaceCanvas &c, int ox, int oy) {
+  if (_mouthCurved) {
+    renderCurvedMouth(c, ox, oy);
+    return;
+  }
   const uint16_t bg = backgroundColor();
   const int x = ox + mouthLx - (mouthWidth / 2);
   const int y = oy + mouthLy;
@@ -1088,6 +1142,10 @@ int Animated_Face::eyeAt(int x, int y, int margin) const {
 FaceRect Animated_Face::mouthRect() const {
   if (!mouthActive)
     return zr(0, 0, 0, 0);
+  if (_mouthCurved) {  // the curve reaches a quarter of the height outside the box
+    const int m = mouthHeight / 4 + 3;
+    return zr(mouthLx - (mouthWidth / 2) - 2, mouthLy - m, mouthWidth + 5, mouthHeight + 2 * m);
+  }
   return zr(mouthLx - (mouthWidth / 2) - 2, mouthLy - surprisedPaddingNext - 2, mouthWidth + 4, mouthHeight + (2 * surprisedPaddingNext) + 4);
 }
 
@@ -1135,6 +1193,9 @@ void Animated_Face::snapMouth(int *o) const {
   o[9] = surprisedPaddingNext;
   o[10] = _mouthColor;
   o[11] = backgroundColor();
+  o[12] = _mouthCurved;
+  o[13] = _mouthCurved ? _mouthCurve : 0;
+  o[14] = _mouthCurved ? _mouthCurveOpen : 0;
 }
 
 uint8_t Animated_Face::takeDirty(FaceRect *out, uint8_t max) {

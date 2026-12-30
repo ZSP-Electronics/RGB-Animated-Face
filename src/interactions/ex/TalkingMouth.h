@@ -10,8 +10,8 @@
 //   TalkingMouth talking;
 //   interactions.add(talking).attach(&speakerLevel).setRange(20, 600);
 //
-// Needs the mouth (face.addMouth(true)). Only the Neutral mouth opens (see
-// Animated_Face::setMouthOpen()), so it shows in expressions with that mouth.
+// Needs the mouth (face.addMouth(true)). Only the Neutral mouth and a
+// setMouthCurve() mouth open (see Animated_Face::setMouthOpen()).
 
 #include "../InteractionBase.h"
 

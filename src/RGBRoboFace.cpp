@@ -45,8 +45,13 @@ void RGBroboFace::setEyeExpression(eEmotions emotion) {
       break;
   }
 
+  // The eyes' open size, so the lids come out right even when set in the middle of a blink.
+  const int hL = openEyeHeight(LEFT), hR = openEyeHeight(RIGHT);
+  const int rL = openEyeRadius(LEFT), rR = openEyeRadius(RIGHT);
+
   switch (emotion) {
     //set_eye_lid_position(eye, side, y1, y2, x3, y3, height, radius)
+    //Slants use y1 (the eye's left side) and y2 (its right) only: see struct eyelid.
     case Normal:
       set_eye_lid_position(LEFT, TOP, 0, 0, 0, 0, 0, 0);
       set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, 0, 0);
@@ -54,58 +59,58 @@ void RGBroboFace::setEyeExpression(eEmotions emotion) {
       set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, 0, 0);
       break;
     case Angry:
-      set_eye_lid_position(LEFT, TOP, 0, 0, _eyes[LEFT].width, _eyes[LEFT].height / 2, 0, 0);
+      set_eye_lid_position(LEFT, TOP, 0, hL / 2, 0, 0, 0, 0);
       set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, 0, 0);
-      set_eye_lid_position(RIGHT, TOP, 0, 0, 0, _eyes[RIGHT].height / 2, 0, 0);
+      set_eye_lid_position(RIGHT, TOP, hR / 2, 0, 0, 0, 0, 0);
       set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, 0, 0);
       break;
     case Disgust:
-      set_eye_lid_position(LEFT, TOP, 0, 0, _eyes[LEFT].width, _eyes[LEFT].height / 3, 0, 0);
-      set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, _eyes[LEFT].height / 2, 0);
-      set_eye_lid_position(RIGHT, TOP, 0, 0, _eyes[RIGHT].width, _eyes[RIGHT].height / 2, 0, 0);
-      set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, _eyes[RIGHT].height / 2, 0, 0);  // slant up from the bottom edge
+      set_eye_lid_position(LEFT, TOP, 0, hL / 3, 0, 0, 0, 0);
+      set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, hL / 2, 0);
+      set_eye_lid_position(RIGHT, TOP, 0, hR / 2, 0, 0, 0, 0);
+      set_eye_lid_position(RIGHT, BOTTOM, hR / 2, 0, 0, 0, 0, 0);  // slant up from the bottom edge
       break;
     case Happy:
       set_eye_lid_position(LEFT, TOP, 0, 0, 0, 0, 0, 0);
-      set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, _eyes[LEFT].height / 3, 0);
+      set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, hL / 3, 0);
       set_eye_lid_position(RIGHT, TOP, 0, 0, 0, 0, 0, 0);
-      set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, _eyes[RIGHT].height / 3, 0);
+      set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, hR / 3, 0);
       break;
     case Excited:
       set_eye_lid_position(LEFT, TOP, 0, 0, 0, 0, 0, 0);
-      set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, _eyes[LEFT].height / 2, _eyes[LEFT].radius * 2);
+      set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, hL / 2, rL * 2);
       set_eye_lid_position(RIGHT, TOP, 0, 0, 0, 0, 0, 0);
-      set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, _eyes[RIGHT].height / 2, _eyes[RIGHT].radius * 2);
+      set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, hR / 2, rR * 2);
       break;
     case Sad:
-      set_eye_lid_position(LEFT, TOP, 0, 0, 0, _eyes[LEFT].height / 2, 0, 0);
+      set_eye_lid_position(LEFT, TOP, hL / 2, 0, 0, 0, 0, 0);
       set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, 0, 0);
-      set_eye_lid_position(RIGHT, TOP, 0, 0, _eyes[RIGHT].width, _eyes[RIGHT].height / 2, 0, 0);
+      set_eye_lid_position(RIGHT, TOP, 0, hR / 2, 0, 0, 0, 0);
       set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, 0, 0);
       break;
     case Worried:  // a smaller droop than Sad, with tense (raised, rounded) lower lids
-      set_eye_lid_position(LEFT, TOP, 0, 0, 0, _eyes[LEFT].height / 3, 0, 0);
-      set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, _eyes[LEFT].height / 5, _eyes[LEFT].height / 8);
-      set_eye_lid_position(RIGHT, TOP, 0, 0, _eyes[RIGHT].width, _eyes[RIGHT].height / 3, 0, 0);
-      set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, _eyes[RIGHT].height / 5, _eyes[RIGHT].height / 8);
+      set_eye_lid_position(LEFT, TOP, hL / 3, 0, 0, 0, 0, 0);
+      set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, hL / 5, hL / 8);
+      set_eye_lid_position(RIGHT, TOP, 0, hR / 3, 0, 0, 0, 0);
+      set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, hR / 5, hR / 8);
       break;
     case Confused:  // lopsided: the left eye squints, the right is wide with a tilted lid
-      set_eye_lid_position(LEFT, TOP, 0, 0, 0, 0, _eyes[LEFT].height / 3, 0);
-      set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, _eyes[LEFT].height / 4, 0);
-      set_eye_lid_position(RIGHT, TOP, 0, 0, _eyes[RIGHT].width, _eyes[RIGHT].height / 4, 0, 0);
+      set_eye_lid_position(LEFT, TOP, 0, 0, 0, 0, hL / 3, 0);
+      set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, hL / 4, 0);
+      set_eye_lid_position(RIGHT, TOP, 0, hR / 4, 0, 0, 0, 0);
       set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, 0, 0);
       break;
     case Focused:
-      set_eye_lid_position(LEFT, TOP, 0, 0, 0, 0, _eyes[LEFT].height / 3, 0);
-      set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, _eyes[LEFT].height / 2, 0);
-      set_eye_lid_position(RIGHT, TOP, 0, 0, 0, 0, _eyes[LEFT].height / 3, 0);
-      set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, _eyes[RIGHT].height / 2, 0);
+      set_eye_lid_position(LEFT, TOP, 0, 0, 0, 0, hL / 3, 0);
+      set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, hL / 2, 0);
+      set_eye_lid_position(RIGHT, TOP, 0, 0, 0, 0, hL / 3, 0);
+      set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, hR / 2, 0);
       break;
     case Annoyed:
-      set_eye_lid_position(LEFT, TOP, 0, 0, 0, 0, _eyes[LEFT].height / 2, 0);
+      set_eye_lid_position(LEFT, TOP, 0, 0, 0, 0, hL / 2, 0);
       set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, 0, 0);
-      set_eye_lid_position(RIGHT, TOP, 0, 0, 0, 0, _eyes[LEFT].height / 2, 0);
-      set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, _eyes[LEFT].height / 3, 0);
+      set_eye_lid_position(RIGHT, TOP, 0, 0, 0, 0, hL / 2, 0);
+      set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, hL / 3, 0);
       break;
     case Surprised:
       setSurpriseEmotion(true);
@@ -113,7 +118,7 @@ void RGBroboFace::setEyeExpression(eEmotions emotion) {
     case Skeptic:
       set_eye_lid_position(LEFT, TOP, 0, 0, 0, 0, 0, 0);
       set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, 0, 0);
-      set_eye_lid_position(RIGHT, TOP, 0, 0, 0, _eyes[RIGHT].height / 2, 0, 0);
+      set_eye_lid_position(RIGHT, TOP, hR / 2, 0, 0, 0, 0, 0);
       set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, 0, 0);
       break;
     // case Frustrated:
@@ -121,26 +126,26 @@ void RGBroboFace::setEyeExpression(eEmotions emotion) {
     // case Unimpressed:
     //   break;
     case Tired:
-      set_eye_lid_position(LEFT, TOP, 0, 0, 0, _eyes[RIGHT].height / 2, 0, 0);
-      set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, _eyes[RIGHT].height / 2, 0);
-      set_eye_lid_position(RIGHT, TOP, 0, 0, _eyes[RIGHT].width, _eyes[RIGHT].height / 2, 0, 0);
-      set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, _eyes[RIGHT].height / 2, 0);
+      set_eye_lid_position(LEFT, TOP, hR / 2, 0, 0, 0, 0, 0);
+      set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, hR / 2, 0);
+      set_eye_lid_position(RIGHT, TOP, 0, hR / 2, 0, 0, 0, 0);
+      set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, hR / 2, 0);
       break;
     case Sleep:
-      set_eye_lid_position(LEFT, TOP, 0, 0, 0, 0, (_eyes[LEFT].height / 2) - 1, 0);
-      set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, (_eyes[LEFT].height / 2) - 1, 0);
-      set_eye_lid_position(RIGHT, TOP, 0, 0, 0, 0, (_eyes[RIGHT].height / 2) - 1, 0);
-      set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, (_eyes[RIGHT].height / 2) - 1, 0);
+      set_eye_lid_position(LEFT, TOP, 0, 0, 0, 0, (hL / 2) - 1, 0);
+      set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, (hL / 2) - 1, 0);
+      set_eye_lid_position(RIGHT, TOP, 0, 0, 0, 0, (hR / 2) - 1, 0);
+      set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, (hR / 2) - 1, 0);
       break;
     // case Suspicious:
     //   break;
     // case Squint:
     //   break;
     case Furious:
-      set_eye_lid_position(LEFT, TOP, 0, 0, _eyes[LEFT].width, _eyes[LEFT].height / 2, 0, 0);
-      set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, _eyes[RIGHT].height / 3, 0);
-      set_eye_lid_position(RIGHT, TOP, 0, 0, 0, _eyes[RIGHT].height / 2, 0, 0);
-      set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, _eyes[RIGHT].height / 3, 0);
+      set_eye_lid_position(LEFT, TOP, 0, hL / 2, 0, 0, 0, 0);
+      set_eye_lid_position(LEFT, BOTTOM, 0, 0, 0, 0, hR / 3, 0);
+      set_eye_lid_position(RIGHT, TOP, hR / 2, 0, 0, 0, 0, 0);
+      set_eye_lid_position(RIGHT, BOTTOM, 0, 0, 0, 0, hR / 3, 0);
       break;
     // case Scared:
     //   break;

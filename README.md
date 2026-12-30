@@ -25,6 +25,22 @@ level while speaking), shown in the last four panels.
 
 ![eye and mouth expressions](assets/face_expressions.png)
 
+### Between the expressions
+
+For anything the 15 expressions do not cover, set the lids and the mouth yourself. The face
+eases toward the values, so they can change every frame:
+
+```cpp
+face.setEyelid(LEFT, TOP, 0.1f, 0.4f);           // a little angry: outer, inner corner depth
+face.setEyelid(RIGHT, TOP, 0.1f, 0.4f);          // the same numbers mirror on the other eye
+face.setEyelid(LEFT, BOTTOM, 0, 0, 0.2f, 1.0f);  // raised, rounded lower lid: cover, rounding
+face.setMouthCurve(0.3f);                        // -1 frown .. 0 straight .. 1 smile
+face.setMouthOpen(120);                          // opens at any curve
+```
+
+Depths are fractions of the eye's open height, so set its size first. `setEyeExpression()`
+replaces all of these, and `setMouthShape()` replaces the curve.
+
 ### Shaking and tears
 
 `face.shake(ms, px)` shakes the whole face side to side, dying away over `ms` (sharp, not
@@ -320,7 +336,7 @@ afterwards, unless something else changed it in the meantime.
 
 | Interaction | What it does |
 |---|---|
-| `TalkingMouth` | The mouth opens with the level, mapped from `setRange(quiet, loud)` (0..255). Needs `addMouth(true)`; only the Neutral mouth opens. |
+| `TalkingMouth` | The mouth opens with the level, mapped from `setRange(quiet, loud)` (0..255). Needs `addMouth(true)`; only the Neutral mouth and `setMouthCurve()` mouths open. |
 | `StartledByLoudNoise` | A level more than `setJump()` (120) above its recent average, and at least `setMinLevel()` (100), makes it blink and turn Surprised for `setStartledTime()` (1.5 s). |
 | `WakeOnVoice` | While asleep, a level above `setThreshold()` (150) wakes it to `setWakeExpression()` (Normal). |
 
